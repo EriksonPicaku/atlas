@@ -272,3 +272,118 @@ function buildStatementPdf(customerId) {
   }
   return doc.output('blob');
 }
+
+/* Raport ndërhyrjeje (fletë pune) për klientin — pa çmime, pa shënimet private. */
+function buildReportPdf(j) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const s = S.settings;
+  const c = getC(j.customerId);
+  const L = 18, R = 192, W = R - L;
+  const PAGE_H = 297, BOTTOM = 268;
+  const ACCENT = [0, 103, 192], TEXT = [27, 27, 27], GREY = [100, 100, 100], LINE = [220, 220, 220], FILL = [243, 246, 250];
+  let y = 20;
+  const color = (rgb) => doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+  const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size); };
+  const hr = (yy) => { doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.3); doc.line(L, yy, R, yy); };
+  const need = (h) => { if (y + h > BOTTOM) { doc.addPage(); y = 20; } };
+  const qty = (n) => fmtNum(n).replace(/,00$/, '');
+
+  // ── Koka ──
+  font('bold', 15); color(TEXT);
+  const compLines = doc.splitTextToSize(s.companyName || '', 100);
+  if (s.companyName) doc.text(compLines, L, y);
+  let yl = y + (s.companyName ? compLines.length * 6 : 0);
+  font('normal', 9); color(GREY);
+  for (const line of [s.companyAddress, s.companyPhone ? 'Tel: ' + s.companyPhone : '', s.companyEmail, s.companyNipt ? 'NIPT: ' + s.companyNipt : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 100); doc.text(ls, L, yl); yl += ls.length * 4.4;
+  }
+  font('bold', 17); color(ACCENT);
+  doc.text('RAPORT NDËRHYRJEJE', R, y + 1, { align: 'right' });
+  font('bold', 10); color(TEXT);
+  doc.text('Nr. R-' + j.id, R, y + 9, { align: 'right' });
+  font('normal', 9); color(GREY);
+  const d = j.doneDate || j.date;
+  if (d) doc.text('Data: ' + fmtDateNum(d), R, y + 15, { align: 'right' });
+  y = Math.max(yl, y + 20) + 6;
+  hr(y); y += 8;
+
+  // ── Klienti dhe vendi ──
+  font('bold', 8); color(GREY);
+  doc.text('KLIENTI', L, y); doc.text('VENDI I PUNËS', 112, y);
+  y += 5;
+  let yc = y, yo = y;
+  font('bold', 11); color(TEXT);
+  const nl = doc.splitTextToSize(c ? c.name : '—', 88); doc.text(nl, L, yc); yc += nl.length * 5;
+  font('normal', 9); color(GREY);
+  for (const line of [c?.contact, c?.phone ? 'Tel: ' + c.phone : ''].filter(Boolean)) { doc.text(line, L, yc); yc += 4.4; }
+  font('normal', 10); color(TEXT);
+  const al = doc.splitTextToSize(j.address || c?.address || '—', R - 112); doc.text(al, 112, yo); yo += al.length * 5;
+  y = Math.max(yc, yo) + 6;
+
+  // ── Tabela e detajeve ──
+  const rows = [
+    ['Puna', j.title],
+    ['Makineria / pajisja', j.machine],
+    ['Koha e punës', num(j.hours) ? `${qty(j.hours)} orë` : ''],
+    ['Kilometra', num(j.km) ? `${qty(j.km)} km` : ''],
+  ].filter(([, v]) => v);
+  for (const [k, v] of rows) {
+    const vl = doc.splitTextToSize(String(v), W - 52);
+    need(vl.length * 5 + 3);
+    doc.setFillColor(FILL[0], FILL[1], FILL[2]); doc.rect(L, y - 4.5, 48, vl.length * 5 + 2.5, 'F');
+    font('bold', 9); color(GREY); doc.text(k, L + 2, y);
+    font('normal', 10); color(TEXT); doc.text(vl, L + 52, y);
+    y += vl.length * 5 + 3;
+  }
+  y += 4;
+
+  const block = (title, text) => {
+    if (!text) return;
+    font('normal', 10);
+    const lines = doc.splitTextToSize(text, W);
+    need(10 + Math.min(lines.length, 4) * 5);
+    font('bold', 8.5); color(ACCENT); doc.text(title, L, y); y += 2; hr(y); y += 5;
+    font('normal', 10); color(TEXT);
+    for (const ln of lines) { need(5); doc.text(ln, L, y); y += 5; }
+    y += 5;
+  };
+  block('PROBLEMI I RAPORTUAR', j.description);
+  block('PUNA E KRYER', j.workDone);
+
+  // ── Pjesët ──
+  const parts = String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  if (parts.length) {
+    need(20);
+    font('bold', 8.5); color(ACCENT); doc.text('PJESËT E PËRDORURA', L, y); y += 2; hr(y); y += 5;
+    parts.forEach((pt, i) => {
+      const m = pt.match(/^(\d+(?:[.,]\d+)?)\s*[x×*]\s*(.+)$/i);
+      const lines = doc.splitTextToSize(m ? m[2] : pt, W - 30);
+      need(lines.length * 5 + 2);
+      font('normal', 9); color(GREY); doc.text(String(i + 1) + '.', L + 2, y);
+      font('normal', 10); color(TEXT); doc.text(lines, L + 10, y);
+      if (m) { font('bold', 10); doc.text(m[1].replace('.', ',') + ' copë', R - 2, y, { align: 'right' }); }
+      y += lines.length * 5 + 1.5;
+    });
+    y += 5;
+  }
+
+  // ── Firmat ──
+  need(30);
+  y = Math.max(y + 12, 238);
+  if (y > BOTTOM) y = BOTTOM;
+  doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.3);
+  doc.line(L, y, L + 65, y); doc.line(R - 65, y, R, y);
+  font('normal', 8.5); color(GREY);
+  doc.text('Tekniku', L, y + 5);
+  doc.text('Klienti (emri, mbiemri, firma)', R, y + 5, { align: 'right' });
+  font('normal', 8); doc.text('Konfirmoj që punimet u kryen sipas raportit.', R, y + 10, { align: 'right' });
+
+  const pages = doc.getNumberOfPages();
+  for (let pg = 1; pg <= pages; pg++) {
+    doc.setPage(pg);
+    font('normal', 7.5); color([150, 150, 150]);
+    doc.text(`Raport ndërhyrjeje R-${j.id}  ·  Faqe ${pg}/${pages}`, R, PAGE_H - 10, { align: 'right' });
+  }
+  return doc.output('blob');
+}

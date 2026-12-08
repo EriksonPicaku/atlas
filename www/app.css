@@ -303,3 +303,44 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .empty-line { padding: 14px; color: var(--text3); font-size: 14px; text-align: center; }
 
 .version { text-align: center; color: var(--text3); font-size: 12px; margin-top: 24px; }
+
+/* ── Katalogu në ofertë ──────────────────── */
+.cat-picker { margin-top: 8px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--r); padding: 8px; }
+.cat-picker input { width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--stroke); border-radius: var(--rs); background: var(--bg); font-size: 15px; outline: 0; }
+.cat-list { max-height: 260px; overflow-y: auto; margin-top: 6px; }
+.cat-list button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 10px 6px; border: 0; border-bottom: 1px solid var(--stroke); background: transparent; text-align: left; font-size: 14.5px; }
+.cat-list button:active { background: var(--accent-bg); }
+.cat-list button small { color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ── Pasqyra ─────────────────────────────── */
+.year-nav { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 0 0 12px; }
+.year-nav b { font-size: 20px; font-variant-numeric: tabular-nums; min-width: 60px; text-align: center; }
+.year-nav .flip svg { transform: scaleX(-1); }
+.year-nav button:disabled { opacity: .3; }
+.chart { width: 100%; height: auto; display: block; margin-top: 4px; user-select: none; }
+.chart .grid { stroke: #e6e6e6; stroke-width: 1; }
+.chart .zero { stroke: #bdbdbd; stroke-width: 1; }
+.chart .ax { font-size: 9px; fill: #8a8a8a; font-family: var(--font); }
+.chart .ax.on { fill: var(--accent); font-weight: 700; }
+.chart .lbl { font-size: 9px; fill: var(--text); font-weight: 600; font-family: var(--font); }
+.chart .selbg { fill: var(--accent-bg); }
+.chart .b-inc { fill: #0f7b0f; }
+.chart .b-exp { fill: #c42b1c; opacity: .85; }
+.chart .b-job { fill: var(--accent); }
+.chart .l-pr { stroke: #0067c0; stroke-width: 1.8; stroke-linejoin: round; }
+.chart .l-pr-dot { fill: #fff; stroke: #0067c0; stroke-width: 1.4; }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12.5px; color: var(--text2); }
+.legend .lg { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-left: 8px; }
+.legend .lg:first-child { margin-left: 0; }
+.legend .lg.inc { background: #0f7b0f; } .legend .lg.exp { background: #c42b1c; } .legend .lg.pr { background: #fff; border: 2px solid #0067c0; border-radius: 50%; }
+.month-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--stroke); }
+.month-box > b { display: block; text-align: center; margin-bottom: 4px; }
+.hbar { display: block; padding: 8px 0; border-bottom: 1px solid var(--stroke); color: inherit; }
+.hbar:last-child { border-bottom: 0; }
+.hb-top { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.hb-top b { font-variant-numeric: tabular-nums; }
+.hb-track { height: 6px; background: var(--neutral-bg); border-radius: 3px; margin: 5px 0 3px; overflow: hidden; }
+.hb-track div { height: 100%; background: var(--bad); border-radius: 3px; opacity: .8; }
+.hb-track div.ok { background: var(--ok); }
+.hbar small { color: var(--text2); font-size: 12px; }
+.chart *:not([data-action]) { pointer-events: none; }

@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -24,6 +24,10 @@ const DEFAULT_SETTINGS = {
   quoteValidDays: 30,
   quoteTerms: 'Oferta është e vlefshme 30 ditë nga data e lëshimit.\nPagesa kryhet brenda 15 ditëve nga përfundimi i punës.',
   lastBackup: null,
+  waApp: '',
+  catalog: [],
+  hourRate: 0,
+  kmRate: 0,
   notifEnabled: true,
   notifHour: '08:00',
 };
@@ -44,6 +48,7 @@ const QUOTE_STATUS = {
   rejected: { label: 'Refuzuar', c: 'bad' },
 };
 
+const EXP_CATS = { parts: 'Pjesë / materiale', fuel: 'Karburant', tools: 'Vegla / pajisje', transport: 'Transport / udhëtim', other: 'Të tjera' };
 const UNITS = ['copë', 'orë', 'ditë', 'm', 'm²', 'kg', 'set', 'km', 'shërbim'];
 
 /* ═══════════════ Ikona (vija, stil Fluent) ═══════════════ */
@@ -64,6 +69,9 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   whatsapp: '<path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z"/><path d="M9.3 8.6c-.4 1.6.9 4 2.6 5.4 1.3 1 2.6 1.4 3.5 1l.6-1.3-1.8-1-1 .8c-.8-.4-1.6-1.2-2-2l.7-1-1-1.8Z"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
@@ -170,7 +178,9 @@ function payBadge(p) {
   return st === 'partial' ? badge('Pjesërisht', 'accent') : badge('Pa paguar', 'warn');
 }
 const jobQty = (j) => (j.qty === undefined || j.qty === null || j.qty === '' ? 1 : num(j.qty));
-const jobTotal = (j) => r2(num(j.price) * jobQty(j));
+const jobHourRate = (j) => (j.hourRate != null ? num(j.hourRate) : num(S.settings.hourRate));
+const jobKmRate = (j) => (j.kmRate != null ? num(j.kmRate) : num(S.settings.kmRate));
+const jobTotal = (j) => r2(num(j.price) * jobQty(j) + num(j.hours) * jobHourRate(j) + num(j.km) * jobKmRate(j));
 const isOverdue = (p) => dueOf(p) > 0 && p.dueDate && p.dueDate < todayISO();
 
 async function loadAll() {
@@ -285,6 +295,8 @@ function render() {
     case 'quotes': v = viewQuotes(q); break;
     case 'quote': v = viewQuote(id); break;
     case 'settings': v = viewSettings(); break;
+    case 'catalog': v = viewCatalog(); break;
+    case 'stats': v = viewStats(q); break;
     default: location.replace('#/home'); return;
   }
   const app = $('#app');
@@ -298,7 +310,7 @@ function render() {
 function topbar(v) {
   const back = v.back ? `<button class="icon-btn" data-action="back" data-to="${esc(v.back)}" aria-label="Kthehu">${icon('back')}</button>` : '';
   const acts = (v.actions || []).map((a) =>
-    `<button class="icon-btn" data-action="${a.action}" ${a.id != null ? `data-id="${a.id}"` : ''} aria-label="${esc(a.label)}" title="${esc(a.label)}">${icon(a.icon)}</button>`).join('');
+    `<button class="icon-btn" data-action="${a.action}" ${a.id != null ? `data-id="${a.id}"` : ''}${a.to ? ` data-to="${esc(a.to)}"` : ''} aria-label="${esc(a.label)}" title="${esc(a.label)}">${icon(a.icon)}</button>`).join('');
   return `<header class="topbar${v.back ? ' has-back' : ''}">${back}<h1>${esc(v.title)}</h1>${acts}</header>`;
 }
 
@@ -373,7 +385,7 @@ function viewHome() {
     body += section('Oferta pa përgjigje', `<div class="list">${recentQ.map(quoteRow).join('')}</div>`, openQ.length > 3 ? ['Të gjitha', '#/quotes?f=open'] : null);
   }
 
-  return { title: 'Atlas', tab: 'home', body, actions: [{ icon: 'gear', action: 'settings', label: 'Cilësimet' }] };
+  return { title: 'Atlas', tab: 'home', body, actions: [{ icon: 'chart', action: 'go', to: '#/stats', label: 'Pasqyra' }, { icon: 'gear', action: 'settings', label: 'Cilësimet' }] };
 }
 
 function section(title, inner, link) {
@@ -399,7 +411,7 @@ function paymentRow(p) {
   const title = p.description || (income ? 'Pagesë' : 'Shpenzim');
   const st = payState(p);
   let state;
-  if (!income) state = p.date ? fmtDate(p.date) : '';
+  if (!income) state = [EXP_CATS[p.category], p.date ? fmtDate(p.date) : ''].filter(Boolean).join(' · ');
   else if (st === 'paid') { const d = p.paidDate || payList(p).slice(-1)[0]?.date || p.date; state = 'Paguar ' + (d ? fmtDate(d) : ''); }
   else if (isOverdue(p)) state = `Vonesë ${daysBetween(p.dueDate, todayISO())} ditë`;
   else state = p.dueDate ? 'Afati ' + dayLabel(p.dueDate) : 'Pa paguar';
@@ -466,7 +478,7 @@ function viewCustomer(id) {
   const contacts = [];
   if (c.phone) {
     contacts.push(`<a href="tel:${esc(c.phone.replace(/\s/g, ''))}">${icon('phone')}Telefono</a>`);
-    contacts.push(`<a href="https://wa.me/${waNumber(c.phone)}" target="_blank" rel="noopener">${icon('chat')}WhatsApp</a>`);
+    contacts.push(`<a href="https://wa.me/${waNumber(c.phone)}" data-action="wa-chat" data-id="${c.id}" target="_blank" rel="noopener">${icon('chat')}WhatsApp</a>`);
   }
   if (c.email) contacts.push(`<a href="mailto:${esc(c.email)}">${icon('mail')}Email</a>`);
   if (c.address) contacts.push(`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">${icon('pin')}Harta</a>`);
@@ -530,14 +542,19 @@ function viewJob(id) {
   const info = [
     ['Data', j.date ? fmtDate(j.date, true) : ''],
     ['Sasia', num(j.price) && jobQty(j) !== 1 ? `${fmtNum(jobQty(j)).replace(/,00$/, '')} ${j.unit || 'copë'} × ${money(j.price)}` : ''],
+    ['Orë pune', num(j.hours) ? `${fmtNum(j.hours).replace(/,00$/, '')} orë${jobHourRate(j) ? ' × ' + money(jobHourRate(j)) : ''}` : ''],
+    ['Kilometra', num(j.km) ? `${fmtNum(j.km).replace(/,00$/, '')} km${jobKmRate(j) ? ' × ' + money(jobKmRate(j)) : ''}` : ''],
     ['Makineria', j.machine],
     ['Adresa', j.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" target="_blank" rel="noopener">${esc(j.address)}</a>` : '', true],
-    ['Përshkrimi', j.description],
-    ['Shënime', j.notes],
+    ['Problemi', j.description],
+    ['Puna e kryer', j.workDone],
+    ['Pjesët', j.parts],
+    ['Shënime private', j.notes],
     ['Oferta', quote ? `<a href="#/quote/${quote.id}">${esc(quote.number)}</a>` : '', true],
   ].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:16px">${info.map(([k, v, raw]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${raw ? v : esc(v)}</div></div>`).join('')}</div>`;
 
+  body += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="job-report" data-id="${id}">${icon('doc')} Raport ndërhyrjeje</button></div>`;
   const remaining = Math.max(0, price - paid);
   body += `<div class="section"><div class="section-head"><h2>Pagesa</h2><button class="link" data-action="new-payment" data-job="${id}">${icon('plus')} Shto pagesë</button></div>
     <div class="card"><div class="money-grid">
@@ -682,7 +699,17 @@ function viewSettings() {
       <div class="info-row"><div class="k">TVSH</div><div class="v">${fmtNum(s.vat).replace(/,00$/, '')}%</div></div>
       <div class="info-row"><div class="k">Numri tjetër</div><div class="v">${esc(nextQuoteNumber())}</div></div>
       <div class="info-row"><div class="k">Vlefshmëria</div><div class="v">${num(s.quoteValidDays)} ditë</div></div>
+      <div class="info-row"><div class="k">Ora e punës</div><div class="v">${num(s.hourRate) ? money(s.hourRate) + ' / orë' : '<span class="muted">—</span>'}</div></div>
+      <div class="info-row"><div class="k">Kilometri</div><div class="v">${num(s.kmRate) ? money(s.kmRate) + ' / km' : '<span class="muted">—</span>'}</div></div>
     </div><div class="btn-row"><button class="btn" data-action="edit-quote-settings">${icon('edit')} Ndrysho</button></div>`);
+
+  body += section('Katalogu i artikujve', `<div class="card info">
+      <div class="info-row"><div class="k">Artikuj</div><div class="v">${(s.catalog || []).length ? pl(s.catalog.length, 'artikull', 'artikuj') + ' me çmime' : '<span class="muted">Bosh — shto artikujt që shet shpesh</span>'}</div></div>
+    </div><div class="btn-row"><button class="btn" data-action="go" data-to="#/catalog">${icon('list')} Hap katalogun</button></div>`);
+
+  body += section('WhatsApp për punë', `<div class="card info">
+      <div class="info-row"><div class="k">Dërgo me</div><div class="v">${s.waApp === 'ask' ? 'Pyet çdo herë' : s.waApp === 'com.whatsapp.w4b' ? 'WhatsApp Business' : s.waApp === 'com.whatsapp' ? 'WhatsApp' : s.waApp ? esc(s.waApp) : '<span class="muted">Pa zgjedhur — pyet herën e parë</span>'}</div></div>
+    </div><div class="btn-row"><button class="btn" data-action="wa-app">${icon('whatsapp')} Ndrysho</button></div>`);
 
   body += section('Njoftimet', `<div class="card info">
       <div class="info-row"><div class="k">Përmbledhja ditore</div><div class="v">${s.notifEnabled ? 'Aktive, çdo ditë në orën <b>' + esc(s.notifHour) + '</b>' : '<span class="muted">Joaktive</span>'}</div></div>
@@ -929,19 +956,37 @@ function jobForm(j, preset = {}) {
       { name: 'status', label: 'Statusi', type: 'select', options: Object.entries(JOB_STATUS).map(([k, s]) => [k, s.label]) },
       { name: 'qty', label: 'Sasia', type: 'number', placeholder: '1', row: true },
       { name: 'unit', label: 'Njësia', placeholder: 'copë, orë, m…' },
-      { name: 'price', label: `Çmimi për njësi (${S.settings.currency})`, type: 'number', placeholder: '0,00', hint: ' ' },
+      { name: 'price', label: `Çmimi për njësi (${S.settings.currency})`, type: 'number', placeholder: '0,00' },
+      { name: 'hours', label: 'Orë pune', type: 'number', placeholder: '0', row: true },
+      { name: 'km', label: 'Kilometra', type: 'number', placeholder: '0', hint: ' ' },
       { name: 'machine', label: 'Makineria / pajisja', placeholder: 'p.sh. Siemens S7-1200, inverter GD20' },
       { name: 'address', label: 'Adresa e punës' },
-      { name: 'description', label: 'Përshkrimi', type: 'textarea', placeholder: 'Çfarë duhet bërë' },
-      { name: 'notes', label: 'Shënime', type: 'textarea', placeholder: 'Pjesë të përdorura, vërejtje…' },
+      { name: 'description', label: 'Problemi / çfarë kërkoi klienti', type: 'textarea', placeholder: 'p.sh. Inverteri jep alarm OC1' },
+      { name: 'workDone', label: 'Puna e kryer (del te raporti)', type: 'textarea', placeholder: 'p.sh. U zëvendësua moduli IGBT, u testua me ngarkesë' },
+      { name: 'parts', label: 'Pjesët e përdorura (një për rresht)', type: 'textarea', placeholder: '2 × Sensor induktiv M18\n1 × Rele 24VDC' },
+      { name: 'notes', label: 'Shënime private (nuk dalin te klienti)', type: 'textarea', placeholder: 'Vërejtje vetëm për ty…' },
     ],
     onChange: (form) => {
-      const q = num(form.elements.qty.value) || 1, pr = num(form.elements.price.value);
-      const h = form.querySelector('[data-field="price"] .hint');
-      if (h) h.innerHTML = pr ? `Totali: <b>${money(r2(q * pr))}</b>` : '&nbsp;';
+      const e = form.elements;
+      const hr = j && j.hourRate != null ? num(j.hourRate) : num(S.settings.hourRate);
+      const kr = j && j.kmRate != null ? num(j.kmRate) : num(S.settings.kmRate);
+      const parts = [];
+      const base = (num(e.qty.value) || 1) * num(e.price.value);
+      if (base) parts.push(money(r2(base)));
+      if (num(e.hours.value) && hr) parts.push(`${fmtNum(e.hours.value).replace(/,00$/, '')} orë × ${money(hr)}`);
+      if (num(e.km.value) && kr) parts.push(`${fmtNum(e.km.value).replace(/,00$/, '')} km × ${money(kr)}`);
+      const total = r2(base + num(e.hours.value) * hr + num(e.km.value) * kr);
+      const h = form.querySelector('[data-field="km"] .hint');
+      if (h) h.innerHTML = total ? `${parts.length > 1 ? esc(parts.join(' + ')) + ' = ' : 'Totali: '}<b>${money(total)}</b>`
+        : (!hr && !kr ? 'Tarifat e orës dhe km i vendos te Cilësimet' : '&nbsp;');
     },
     onSave: async (v) => {
-      const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price, qty: v.qty === '' || !(v.qty > 0) ? 1 : v.qty });
+      const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price, qty: v.qty === '' || !(v.qty > 0) ? 1 : v.qty, hours: num(v.hours), km: num(v.km) });
+      // Tarifat ruhen te puna, që ndryshimi i tyre më vonë të mos prekë punët e vjetra
+      if (obj.hourRate == null) obj.hourRate = num(S.settings.hourRate);
+      if (obj.kmRate == null) obj.kmRate = num(S.settings.kmRate);
+      if (obj.status === 'done' && !obj.doneDate) obj.doneDate = todayISO();
+      if (obj.status !== 'done') obj.doneDate = '';
       if (!j && preset.quoteId) obj.quoteId = preset.quoteId;
       const saved = await save('jobs', obj);
       const bill = obj.status === 'done' && (!j || j.status !== 'done') ? await autoBillJob(saved) : null;
@@ -967,6 +1012,7 @@ async function setJobStatus(id, status) {
   const j = getJ(id);
   if (!j || j.status === status) return;
   j.status = status;
+  j.doneDate = status === 'done' ? (j.doneDate || todayISO()) : '';
   await save('jobs', j);
   render();
   const bill = status === 'done' ? await autoBillJob(j) : null;
@@ -1016,6 +1062,7 @@ function paymentForm(p, preset = {}) {
       { name: 'type', label: 'Lloji', type: 'select', options: [['income', 'Hyrje — më paguan klienti'], ['expense', 'Shpenzim — paguaj unë']] },
       { name: 'amount', label: `Shuma (${S.settings.currency})`, type: 'number', required: true, placeholder: '0,00' },
       { name: 'description', label: 'Përshkrimi', placeholder: 'p.sh. Riparim inverteri / Blerje sensorësh' },
+      { name: 'category', label: 'Kategoria e shpenzimit', type: 'select', options: Object.entries(EXP_CATS) },
       { name: 'customerId', label: 'Klienti', type: 'select', options: customerOptions() },
       { name: 'jobId', label: 'Puna', type: 'select', options: jobOptions(startCustomer) },
       { name: 'status', label: 'Statusi', type: 'select', options: [['pending', 'Pa paguar'], ['partial', 'Paguar pjesërisht'], ['paid', 'Paguar plotësisht']], row: true },
@@ -1029,6 +1076,7 @@ function paymentForm(p, preset = {}) {
       const income = form.elements.type.value === 'income';
       const st = form.elements.status.value;
       setVisible(form, 'status', income);
+      setVisible(form, 'category', !income);
       setVisible(form, 'paidAmount', income && st === 'partial');
       setVisible(form, 'dueDate', income && st !== 'paid');
       const h = form.querySelector('[data-field="paidAmount"] .hint');
@@ -1056,10 +1104,11 @@ function paymentForm(p, preset = {}) {
         jobId: v.jobId ? Number(v.jobId) : null,
       });
       if (!p && preset.quoteId) obj.quoteId = preset.quoteId;
+      if (obj.type !== 'expense') delete obj.category;
       const paidAmount = num(obj.paidAmount);
       delete obj.paidAmount;
       if (obj.type === 'expense') {
-        obj.status = 'paid'; obj.dueDate = ''; obj.paid = [];
+        obj.status = 'paid'; obj.dueDate = ''; obj.paid = []; obj.category = obj.category || 'other';
       } else {
         const amount = num(obj.amount);
         let target = obj.status === 'paid' ? amount : obj.status === 'partial' ? paidAmount : 0;
@@ -1096,12 +1145,14 @@ function openPayment(id) {
     ['Arkëtuar', income && paidOf(p) > 0 ? money(paidOf(p)) : ''],
     ['Mbetur', income && st === 'partial' ? money(dueOf(p)) : ''],
     ['Afati', income && st !== 'paid' && p.dueDate ? fmtDate(p.dueDate, true) : ''],
+    ['Kujtuar', income && p.remindedAt ? fmtDate(p.remindedAt, true) : ''],
     ['Arkëtimet', income && payList(p).length ? payList(p).map((x) => `${x.date ? fmtDate(x.date, true) : '—'}: ${money(x.amount)}`).join('\n') : ''],
     ['Mënyra', methods[p.method]], ['Shënime', p.notes],
   ].filter(([, v]) => v);
   const head = `<b>${esc(p.description || (income ? 'Pagesë' : 'Shpenzim'))}</b><span class="amount ${!income ? 'neg' : st === 'paid' ? 'pos' : 'warn'}">${income ? '' : '−'}${money(p.amount)}</span><div style="margin-top:6px">${status}</div>`;
   const body = rows.length ? `<div class="info" style="padding:0">${rows.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>` : '';
   const items = [];
+  if (income && st !== 'paid' && c?.phone) items.push({ icon: 'bell', label: 'Kujto klientin në WhatsApp', run: () => remindPayment(id) });
   if (income && st !== 'paid') items.push({ icon: 'wallet', label: 'Regjistro arkëtim (i pjesshëm)', run: () => receiveForm(id) });
   if (income && st !== 'paid') items.push({ icon: 'check', label: st === 'partial' ? `Paguar plotësisht sot (+${money(dueOf(p))})` : 'Shëno si të paguar sot', run: () => markPaid(id) });
   if (income && paidOf(p) > 0) items.push({ icon: 'close', label: 'Fshi arkëtimet (kthe në pa paguar)', run: () => markUnpaid(id) });
@@ -1122,6 +1173,22 @@ async function markPaid(id) {
   await save('payments', p);
   render();
   toast(`${money(due)} u arkëtuan — pagesa u mbyll`);
+}
+async function remindPayment(id) {
+  const p = getP(id);
+  const c = p && getC(p.customerId);
+  if (!p || !c?.phone) return;
+  const today = todayISO();
+  const desc = p.description || getJ(p.jobId)?.title || 'shërbimin';
+  const when = !p.dueDate ? '' : p.dueDate < today ? `, me afat ${fmtDateNum(p.dueDate)} (ka kaluar ${pl(daysBetween(p.dueDate, today), 'ditë', 'ditë')})` : `, me afat ${fmtDateNum(p.dueDate)}`;
+  const part = paidOf(p) > 0 ? ` (mbetja nga ${money(p.amount)})` : '';
+  const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+  const text = `Përshëndetje${c.contact ? ' ' + c.contact : ''},\nju kujtojmë me mirësjellje pagesën prej ${money(dueOf(p))}${part} për "${desc}"${when}.\nFaleminderit!${firm}`;
+  if (await sendWhatsAppText(waNumber(c.phone), text)) {
+    p.remindedAt = today;
+    await save('payments', p);
+    render();
+  }
 }
 /* Regjistron një arkëtim të pjesshëm (p.sh. klienti pagoi gjysmën) */
 function receiveForm(id) {
@@ -1197,7 +1264,9 @@ function quoteEditor(q, preset = {}) {
       <div class="field-row">${fieldHtml({ name: 'date', label: 'Data', type: 'date' }, d.date)}${fieldHtml({ name: 'validDays', label: 'E vlefshme (ditë)', type: 'number' }, d.validDays)}</div>
       <div class="form-group-title">Artikujt</div>
       <div id="items">${(d.items.length ? d.items : [{}]).map(itemRowHtml).join('')}</div>
-      <button type="button" class="btn block" data-add-item>${icon('plus')} Shto rresht</button>
+      <div class="btn-row" style="margin-top:0"><button type="button" class="btn" data-add-item>${icon('plus')} Shto rresht</button>
+        <button type="button" class="btn" data-cat-toggle>${icon('list')} Nga katalogu</button></div>
+      <div class="cat-picker" hidden><input type="search" data-cat-search placeholder="Kërko në katalog…" autocomplete="off"><div class="cat-list"></div></div>
       <div class="form-group-title">Totali</div>
       <div class="field-row">${fieldHtml({ name: 'discount', label: 'Zbritje (%)', type: 'number' }, d.discount)}${fieldHtml({ name: 'vat', label: 'TVSH (%)', type: 'number' }, d.vat)}</div>
       <div class="card totals" id="qtotals"></div>
@@ -1227,7 +1296,17 @@ function quoteEditor(q, preset = {}) {
       <div><span>TVSH</span><span>${money(T.vat)}</span></div><div class="grand"><span>Totali</span><span>${money(T.total)}</span></div>`;
   };
   const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
-  form.addEventListener('input', (e) => { if (e.target.name === 'desc') grow(e.target); refresh(); });
+  const drawCat = (term) => {
+    term = term.toLowerCase().trim();
+    const list = (S.settings.catalog || []).filter((x) => !term || (x.name || '').toLowerCase().includes(term))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '')).slice(0, 40);
+    $('.cat-list', wrap).innerHTML = list.length ? list.map((x) => `<button type="button" data-cat-pick="${x.id}"><span>${esc(x.name)}</span><small>${money(x.price)} / ${esc(x.unit || 'copë')}</small></button>`).join('')
+      : '<div class="empty-line">Asnjë rezultat</div>';
+  };
+  form.addEventListener('input', (e) => {
+    if (e.target.matches('[data-cat-search]')) { drawCat(e.target.value); return; }
+    if (e.target.name === 'desc') grow(e.target); refresh();
+  });
   requestAnimationFrame(() => $$('textarea[name=desc]', itemsEl).forEach(grow));
   wrap.addEventListener('click', (e) => {
     if (e.target.closest('[data-add-item]')) {
@@ -1235,6 +1314,28 @@ function quoteEditor(q, preset = {}) {
       const rows = $$('.item-row', itemsEl);
       $('[name=desc]', rows[rows.length - 1]).focus();
       refresh();
+    }
+    if (e.target.closest('[data-cat-toggle]')) {
+      const cat = S.settings.catalog || [];
+      if (!cat.length) { toast('Katalogu është bosh — shtoji artikujt te Cilësimet → Katalogu'); return; }
+      const pk = $('.cat-picker', wrap);
+      pk.hidden = !pk.hidden;
+      if (!pk.hidden) { $('[data-cat-search]', pk).value = ''; drawCat(''); }
+    }
+    const pick = e.target.closest('[data-cat-pick]');
+    if (pick) {
+      const it = (S.settings.catalog || []).find((x) => String(x.id) === pick.dataset.catPick);
+      if (it) {
+        // Nëse rreshti i fundit është bosh, mbushet ai; përndryshe shtohet rresht i ri
+        const rows = $$('.item-row', itemsEl);
+        const last = rows[rows.length - 1];
+        const empty = last && !$('[name=desc]', last).value.trim() && !$('[name=price]', last).value.trim();
+        const html = itemRowHtml({ desc: it.name, qty: 1, unit: it.unit || 'copë', price: it.price });
+        if (empty) last.outerHTML = html; else itemsEl.insertAdjacentHTML('beforeend', html);
+        $$('textarea[name=desc]', itemsEl).forEach(grow);
+        refresh();
+        toast(`U shtua: ${it.name}`);
+      }
     }
     const rm = e.target.closest('[data-remove-item]');
     if (rm) {
@@ -1385,6 +1486,42 @@ async function whatsappQuote(id) {
   const markSent = () => { if (q.status === 'draft') setQuoteStatus(id, 'sent'); };
   if (await sendPdfWhatsApp(buildQuotePdf(q), quoteFileName(q), phone, text, `Oferta ${q.number}`)) markSent();
 }
+/* Cili WhatsApp përdoret për punë. Kthen paketën ose "ask" (pyet çdo herë). */
+async function waApps() {
+  const WA = window.Capacitor?.Plugins?.WhatsAppShare;
+  if (!NATIVE || !WA?.listApps) return [];
+  try { return (await WA.listApps()).apps || []; } catch (e) { return []; }
+}
+function waChooser(apps, onPick) {
+  const cur = S.settings.waApp;
+  const items = apps.map((a) => ({ icon: a.pkg === cur ? 'check' : 'whatsapp', label: a.label + (a.pkg === 'com.whatsapp.w4b' ? ' (Business)' : ''), run: () => onPick(a.pkg) }));
+  items.push({ icon: cur === 'ask' ? 'check' : 'list', label: 'Pyet çdo herë (edhe për WhatsApp Dual / Klon)', run: () => onPick('ask') });
+  actionSheet('<b>Me cilin WhatsApp punon?</b><div class="muted" style="margin-top:4px">Zgjedhja ruhet. E ndryshon te Cilësimet.</div>', '', items);
+}
+async function pickWaApp() {
+  const cur = S.settings.waApp;
+  if (cur) return cur;
+  const apps = await waApps();
+  if (apps.length <= 1) return apps[0]?.pkg || '';
+  return new Promise((resolve) => waChooser(apps, async (pkg) => {
+    S.settings.waApp = pkg; await saveSettings(); resolve(pkg);
+  }));
+}
+async function setWaApp() {
+  const apps = await waApps();
+  if (!apps.length) { toast(NATIVE ? 'Nuk u gjet asnjë WhatsApp në telefon' : 'Kjo zgjedhje punon vetëm në APK'); return; }
+  waChooser(apps, async (pkg) => { S.settings.waApp = pkg; await saveSettings(); render(); toast('U ruajt'); });
+}
+/* Hap bisedën me klientin me mesazhin të shkruar gati */
+async function sendWhatsAppText(phone, text) {
+  if (NATIVE && window.Capacitor.Plugins.WhatsAppShare?.sendText) {
+    const pkg = await pickWaApp();
+    try { await window.Capacitor.Plugins.WhatsAppShare.sendText({ phone, text, pkg }); return true; }
+    catch (e) { toast(e?.code === 'WHATSAPP_NOT_INSTALLED' ? 'WhatsApp nuk u gjet' : 'Gabim: ' + (e?.message || e)); return false; }
+  }
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+  return true;
+}
 /* Dërgon një PDF direkt në bisedën WhatsApp të numrit. Kthen true nëse u dërgua. */
 async function sendPdfWhatsApp(blob, name, phone, text, title) {
   if (NATIVE) {
@@ -1392,7 +1529,8 @@ async function sendPdfWhatsApp(blob, name, phone, text, title) {
     try {
       const data = await blobToBase64(blob);
       await window.Capacitor.Plugins.Filesystem.writeFile({ path: name, data, directory: 'CACHE' });
-      await WA.shareFile({ name, phone, text });
+      const pkg = await pickWaApp();
+      await WA.shareFile({ name, phone, text, pkg });
       return true;
     } catch (e) {
       if (e && e.code === 'WHATSAPP_NOT_INSTALLED') {
@@ -1489,6 +1627,262 @@ function downloadBlob(blob, name) {
   a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/* ═══════════════ Katalogu i artikujve ═══════════════ */
+function viewCatalog() {
+  const cat = [...(S.settings.catalog || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const listFn = (term) => {
+    term = (term || '').toLowerCase().trim();
+    const rows = cat.filter((x) => !term || (x.name || '').toLowerCase().includes(term));
+    if (!cat.length) return `<div class="empty">${icon('list')}<h3>Katalogu është bosh</h3>
+      <p>Ruaj artikujt dhe shërbimet që shet shpesh me çmimin e tyre. Te oferta i zgjedh me një prekje.</p>
+      <div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="cat-new">${icon('plus')} Artikull i ri</button>
+      ${S.quotes.length ? `<button class="btn" data-action="cat-import">${icon('download')} Merr nga ofertat</button>` : ''}</div></div>`;
+    if (!rows.length) return `<div class="list"><div class="empty-line">Asnjë rezultat</div></div>`;
+    return `<div class="list">${rows.map((x) => `<div class="row" data-action="cat-open" data-id="${x.id}"><div class="row-main"><div class="row-title">${esc(x.name)}</div>
+      <div class="row-sub">${esc(x.unit || 'copë')}</div></div><div class="row-end"><span class="amount">${money(x.price)}</span></div></div>`).join('')}</div>`;
+  };
+  currentList = listFn;
+  const body = (cat.length ? searchBox('Kërko artikull…') : '') + `<div id="list">${listFn('')}</div>`
+    + (cat.length && S.quotes.length ? `<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="cat-import">${icon('download')} Shto artikujt nga ofertat e mëparshme</button></div>` : '');
+  return { title: 'Katalogu', back: '#/settings', body, fab: 'cat-new' };
+}
+function catalogForm(item) {
+  openForm({
+    title: item ? 'Ndrysho artikullin' : 'Artikull i ri',
+    values: item || { unit: 'copë' },
+    fields: [
+      { name: 'name', label: 'Emri / përshkrimi', required: true, placeholder: 'p.sh. Sensor induktiv Lanbao M18' },
+      { name: 'unit', label: 'Njësia', placeholder: 'copë', row: true },
+      { name: 'price', label: `Çmimi (${S.settings.currency})`, type: 'number', placeholder: '0,00' },
+    ],
+    onSave: async (v) => {
+      const cat = S.settings.catalog = S.settings.catalog || [];
+      const obj = { id: item?.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: v.name, unit: v.unit || 'copë', price: num(v.price) };
+      const i = cat.findIndex((x) => x.id === obj.id);
+      if (i >= 0) cat[i] = obj; else cat.push(obj);
+      await saveSettings();
+      toast(item ? 'U ruajt' : 'U shtua në katalog');
+      return render;
+    },
+  });
+}
+function catalogItemSheet(id) {
+  const it = (S.settings.catalog || []).find((x) => String(x.id) === String(id));
+  if (!it) return;
+  actionSheet(`<b>${esc(it.name)}</b><span class="amount">${money(it.price)} / ${esc(it.unit || 'copë')}</span>`, '', [
+    { icon: 'edit', label: 'Ndrysho', run: () => catalogForm(it) },
+    { icon: 'trash', label: 'Fshi nga katalogu', danger: true, run: async () => {
+      S.settings.catalog = S.settings.catalog.filter((x) => x !== it);
+      await saveSettings(); render();
+      toast('U fshi', 'Zhbëj', async () => { S.settings.catalog.push(it); await saveSettings(); render(); });
+    } },
+  ]);
+}
+/* Merr artikujt nga ofertat ekzistuese (çmimi më i fundit për çdo përshkrim) */
+async function catalogImport() {
+  const cat = S.settings.catalog = S.settings.catalog || [];
+  const have = new Set(cat.map((x) => (x.name || '').toLowerCase().trim()));
+  const found = new Map();
+  for (const q of [...S.quotes].sort((a, b) => (a.date || '').localeCompare(b.date || ''))) {
+    for (const i of q.items || []) {
+      const k = (i.desc || '').toLowerCase().trim();
+      if (k && !have.has(k) && num(i.price)) found.set(k, { name: i.desc.trim(), unit: i.unit || 'copë', price: num(i.price) });
+    }
+  }
+  if (!found.size) { toast('Nuk u gjet asnjë artikull i ri në oferta'); return; }
+  const ok = await confirmDialog('Shto nga ofertat?', `U gjetën ${pl(found.size, 'artikull', 'artikuj')} me çmimin e fundit të përdorur.`, 'Shto');
+  if (!ok) return;
+  let n = 0;
+  for (const v of found.values()) cat.push({ id: Date.now().toString(36) + (n++).toString(36), ...v });
+  await saveSettings(); render();
+  toast(`U shtuan ${pl(n, 'artikull', 'artikuj')}`);
+}
+
+/* ═══════════════ Raporti i ndërhyrjes ═══════════════ */
+function reportFileName(j) {
+  const c = cName(j.customerId).replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '');
+  return `Raport_R-${j.id}${c ? '_' + c : ''}.pdf`;
+}
+function openReport(id) {
+  const j = getJ(id);
+  if (!j) return;
+  if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
+  const c = getC(j.customerId);
+  const missing = [!j.workDone && 'puna e kryer', !j.parts && 'pjesët'].filter(Boolean);
+  const head = `<b>Raport ndërhyrjeje R-${j.id}</b><div class="muted" style="margin-top:4px">${esc(j.title)}${c ? ' · ' + esc(c.name) : ''}</div>`;
+  const body = `<div class="muted" style="font-size:13px;padding:4px 0 8px">Përmban: problemin, punën e kryer, pjesët, orët dhe km, me vend për firmat. Nuk ka çmime dhe as shënimet private.${missing.length ? `<br><span style="color:var(--warn)">Mungon: ${missing.join(', ')} — plotësoji te "Ndrysho".</span>` : ''}</div>`;
+  const items = [];
+  if (c?.phone) items.push({ icon: 'whatsapp', label: 'Dërgo në WhatsApp të klientit', run: () => {
+    const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+    sendPdfWhatsApp(buildReportPdf(j), reportFileName(j), waNumber(c.phone), `Përshëndetje${c.contact ? ' ' + c.contact : ''},\nju dërgoj raportin e ndërhyrjes për "${j.title}".${firm}`, 'Raport ndërhyrjeje');
+  } });
+  items.push({ icon: 'share', label: 'Ndaj PDF', run: () => sharePdf(buildReportPdf(j), reportFileName(j), 'Raport ndërhyrjeje') });
+  if (!NATIVE) items.push({ icon: 'download', label: 'Shkarko PDF', run: () => { downloadBlob(buildReportPdf(j), reportFileName(j)); toast('PDF u shkarkua'); } });
+  items.push({ icon: 'edit', label: 'Plotëso punën / pjesët', run: () => jobForm(j) });
+  actionSheet(head, body, items);
+}
+async function sharePdf(blob, name, title) {
+  if (NATIVE) { await nativeShareFile(blob, name, title); return; }
+  const file = new File([blob], name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  downloadBlob(blob, name);
+  toast('PDF u shkarkua');
+}
+
+/* ═══════════════ Pasqyra ═══════════════ */
+function fmtShort(n) {
+  const a = Math.abs(n);
+  if (a >= 1e6) return (n / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace('.', ',') + 'M';
+  if (a >= 1e3) return (n / 1e3).toFixed(a >= 1e4 ? 0 : 1).replace('.', ',').replace(/,0$/, '') + 'k';
+  return String(Math.round(n));
+}
+const jobDoneDate = (j) => j.doneDate || j.date || '';
+function yearStats(y) {
+  const Y = String(y);
+  const M = Array.from({ length: 12 }, () => ({ inc: 0, exp: 0, jobs: 0, jobVal: 0, hours: 0 }));
+  const clients = new Map();
+  const cats = {};
+  for (const p of S.payments) {
+    if (isIncome(p)) {
+      for (const x of payList(p)) {
+        if (!(x.date || '').startsWith(Y)) continue;
+        M[+x.date.slice(5, 7) - 1].inc += num(x.amount);
+        if (p.customerId) clients.set(p.customerId, (clients.get(p.customerId) || 0) + num(x.amount));
+      }
+    } else if ((p.date || '').startsWith(Y)) {
+      M[+p.date.slice(5, 7) - 1].exp += num(p.amount);
+      const k = p.category || 'other';
+      cats[k] = (cats[k] || 0) + num(p.amount);
+    }
+  }
+  for (const j of S.jobs) {
+    const d = jobDoneDate(j);
+    if (j.status !== 'done' || !d.startsWith(Y)) continue;
+    const m = M[+d.slice(5, 7) - 1];
+    m.jobs++; m.jobVal += jobTotal(j); m.hours += num(j.hours);
+  }
+  // Sa ditë pas faturimit paguan klientët (pagesat e mbyllura këtë vit)
+  const delays = [];
+  for (const p of S.payments) {
+    if (payState(p) !== 'paid' || !p.date) continue;
+    const last = payList(p).map((x) => x.date || '').sort().pop();
+    if (last && last.startsWith(Y)) delays.push({ c: p.customerId, d: Math.max(0, daysBetween(p.date, last)) });
+  }
+  const quotes = S.quotes.filter((q) => (q.date || '').startsWith(Y));
+  return { M, clients, cats, delays, quotes };
+}
+function barChart({ groups, series, line, sel, y, height = 190, axis = true }) {
+  const W = 340, H = height, padL = 34, padB = 22, padT = 10;
+  const max = Math.max(1, ...groups.flatMap((g) => series.map((s) => g[s.key])), ...(line ? groups.map((g) => g[line.key]) : []));
+  const min = line ? Math.min(0, ...groups.map((g) => g[line.key])) : 0;
+  const span = max - min;
+  const yv = (v) => padT + (H - padT - padB) * (1 - (v - min) / span);
+  const gw = (W - padL) / groups.length;
+  const bw = Math.min(10, (gw - 6) / series.length);
+  let g = '';
+  for (let i = 0; i <= 3; i++) {
+    const v = min + span * i / 3, yy = yv(v);
+    g += `<line x1="${padL}" x2="${W}" y1="${yy}" y2="${yy}" class="grid"/>${axis ? `<text x="${padL - 4}" y="${yy + 3}" class="ax" text-anchor="end">${fmtShort(v)}</text>` : ''}`;
+  }
+  if (min < 0) g += `<line x1="${padL}" x2="${W}" y1="${yv(0)}" y2="${yv(0)}" class="zero"/>`;
+  groups.forEach((gr, i) => {
+    const x0 = padL + i * gw;
+    if (sel === i) g += `<rect x="${x0 + 1}" y="${padT - 4}" width="${gw - 2}" height="${H - padT - padB + 8}" rx="4" class="selbg"/>`;
+    const tot = series.length * bw + (series.length - 1) * 2;
+    series.forEach((s, k) => {
+      const v = gr[s.key];
+      if (!v) return;
+      const bx = x0 + (gw - tot) / 2 + k * (bw + 2);
+      g += `<rect x="${bx}" y="${yv(v)}" width="${bw}" height="${Math.max(1, yv(0) - yv(v))}" rx="2" class="${s.cls}"/>`;
+    });
+    g += `<text x="${x0 + gw / 2}" y="${H - 6}" class="ax${sel === i ? ' on' : ''}" text-anchor="middle">${MONTHS_SHORT[i]}</text>`;
+    if (series.length === 1 && gr[series[0].key]) g += `<text x="${x0 + gw / 2}" y="${yv(gr[series[0].key]) - 3}" class="lbl" text-anchor="middle">${series[0].fmt ? series[0].fmt(gr[series[0].key]) : gr[series[0].key]}</text>`;
+    g += `<rect x="${x0}" y="0" width="${gw}" height="${H}" fill="transparent" data-action="stats-month" data-y="${y}" data-m="${i}"/>`;
+  });
+  if (line) {
+    const pts = groups.map((gr, i) => `${padL + i * gw + gw / 2},${yv(gr[line.key])}`).join(' ');
+    g += `<polyline points="${pts}" class="${line.cls}" fill="none"/>` + groups.map((gr, i) => `<circle cx="${padL + i * gw + gw / 2}" cy="${yv(gr[line.key])}" r="2.4" class="${line.cls}-dot"/>`).join('');
+  }
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
+}
+function viewStats(q) {
+  const nowY = new Date().getFullYear();
+  const y = +q.y || nowY;
+  const isNow = y === nowY;
+  const st = yearStats(y);
+  const sel = q.m != null && q.m !== '' ? +q.m : (isNow ? new Date().getMonth() : null);
+  const M = st.M.map((m) => ({ ...m, inc: r2(m.inc), exp: r2(m.exp), profit: r2(m.inc - m.exp) }));
+  const T = M.reduce((a, m) => ({ inc: a.inc + m.inc, exp: a.exp + m.exp, jobs: a.jobs + m.jobs, hours: a.hours + m.hours, jobVal: a.jobVal + m.jobVal }), { inc: 0, exp: 0, jobs: 0, hours: 0, jobVal: 0 });
+  const profit = r2(T.inc - T.exp);
+  const due = r2(sum(S.payments, dueOf));
+  const years = [...new Set([nowY, ...S.payments.map((p) => +(p.date || '').slice(0, 4)), ...S.jobs.map((j) => +(j.date || '').slice(0, 4))].filter(Boolean))].sort();
+
+  let body = `<div class="year-nav">
+    <button class="icon-btn" data-action="stats-year" data-y="${y - 1}" ${y - 1 < years[0] ? 'disabled' : ''} aria-label="Viti i kaluar">${icon('back')}</button>
+    <b>${y}</b>
+    <button class="icon-btn flip" data-action="stats-year" data-y="${y + 1}" ${y + 1 > nowY ? 'disabled' : ''} aria-label="Viti tjetër">${icon('back')}</button></div>`;
+
+  body += `<div class="tiles">
+    <div class="tile"><div class="tile-label">Arkëtuar</div><div class="tile-value" style="color:var(--ok)">${money(T.inc)}</div></div>
+    <div class="tile"><div class="tile-label">Shpenzime</div><div class="tile-value" style="color:var(--bad)">${money(T.exp)}</div></div>
+    <div class="tile"><div class="tile-label">Fitimi</div><div class="tile-value"${profit < 0 ? ' style="color:var(--bad)"' : ''}>${money(profit)}</div><div class="tile-sub">${T.inc ? Math.round(profit / T.inc * 100) + '% e arkëtimeve' : '&nbsp;'}</div></div>
+    <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur sot</div><div class="tile-value" style="color:var(--warn)">${money(due)}</div></a>
+  </div>`;
+
+  body += section('Muaj për muaj', `<div class="card pad">
+      <div class="legend"><span class="lg inc"></span>Arkëtuar<span class="lg exp"></span>Shpenzime<span class="lg pr"></span>Fitimi</div>
+      ${barChart({ groups: M, series: [{ key: 'inc', cls: 'b-inc' }, { key: 'exp', cls: 'b-exp' }], line: { key: 'profit', cls: 'l-pr' }, sel, y })}
+      ${sel != null ? `<div class="month-box"><b>${MONTHS[sel].replace(/^./, (c) => c.toUpperCase())} ${y}</b>
+        <div class="money-grid"><div><span>Arkëtuar</span><b style="color:var(--ok)">${money(M[sel].inc)}</b></div>
+        <div><span>Shpenzime</span><b style="color:var(--bad)">${money(M[sel].exp)}</b></div>
+        <div><span>Fitimi</span><b>${money(M[sel].profit)}</b></div></div>
+        <div class="muted" style="text-align:center;margin-top:6px">${pl(M[sel].jobs, 'punë e mbyllur', 'punë të mbyllura')}${M[sel].jobVal ? ' · vlera ' + money(r2(M[sel].jobVal)) : ''}${M[sel].hours ? ' · ' + fmtNum(M[sel].hours).replace(/,00$/, '') + ' orë' : ''}</div></div>`
+        : '<div class="muted" style="text-align:center;margin-top:6px">Prek një muaj për detajet</div>'}
+    </div>`);
+
+  body += section('Punë të mbyllura', `<div class="card pad">
+      <div class="legend">${pl(T.jobs, 'punë', 'punë')} këtë vit${T.jobVal ? ' · vlera ' + money(r2(T.jobVal)) : ''}${T.hours ? ' · ' + fmtNum(T.hours).replace(/,00$/, '') + ' orë pune' : ''}</div>
+      ${barChart({ groups: M, series: [{ key: 'jobs', cls: 'b-job' }], sel, y, height: 150, axis: false })}</div>`);
+
+  const catList = Object.entries(st.cats).sort((a, b) => b[1] - a[1]);
+  if (catList.length) {
+    const mx = catList[0][1];
+    body += section('Ku shkojnë shpenzimet', `<div class="card pad">${catList.map(([k, v]) => `<div class="hbar"><div class="hb-top"><span>${esc(EXP_CATS[k] || k)}</span><b>${money(r2(v))}</b></div>
+      <div class="hb-track"><div style="width:${Math.max(2, v / mx * 100)}%"></div></div><small>${Math.round(v / T.exp * 100)}%</small></div>`).join('')}</div>`);
+  }
+
+  const delayBy = new Map();
+  for (const d of st.delays) { const a = delayBy.get(d.c) || []; a.push(d.d); delayBy.set(d.c, a); }
+  const avg = (a) => Math.round(a.reduce((x, y2) => x + y2, 0) / a.length);
+  const top = [...st.clients.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  if (top.length) {
+    const mx = top[0][1];
+    body += section('Klientët më të mirë', `<div class="card pad">${top.map(([cid, v]) => {
+      const dl = delayBy.get(cid);
+      const owes = r2(sum(S.payments.filter((p) => p.customerId === cid), dueOf));
+      return `<a class="hbar" href="#/customer/${cid}"><div class="hb-top"><span>${esc(cName(cid) || '—')}</span><b>${money(r2(v))}</b></div>
+        <div class="hb-track"><div class="ok" style="width:${Math.max(2, v / mx * 100)}%"></div></div>
+        <small>${dl ? `paguan mesatarisht pas ${pl(avg(dl), 'dite', 'ditësh')}` : ''}${owes ? `${dl ? ' · ' : ''}<span style="color:var(--warn)">detyrim ${money(owes)}</span>` : ''}</small></a>`;
+    }).join('')}</div>`);
+  }
+
+  const qs = st.quotes;
+  const sent = qs.filter((x) => x.status !== 'draft');
+  const acc = qs.filter((x) => x.status === 'accepted');
+  const rej = qs.filter((x) => x.status === 'rejected');
+  const allDelays = st.delays.map((d) => d.d);
+  body += section('Ofertat dhe pagesat', `<div class="card info">
+      <div class="info-row"><div class="k">Oferta</div><div class="v">${pl(qs.length, 'ofertë', 'oferta')} · ${sent.length} të dërguara</div></div>
+      <div class="info-row"><div class="k">Pranuar</div><div class="v">${acc.length}${sent.length ? ` nga ${sent.length} · <b>${Math.round(acc.length / sent.length * 100)}%</b>` : ''}${rej.length ? ` · ${rej.length} refuzuar` : ''}</div></div>
+      <div class="info-row"><div class="k">Vlera e pranuar</div><div class="v">${money(r2(sum(acc, (x) => quoteTotals(x).total)))}</div></div>
+      <div class="info-row"><div class="k">Koha e pagesës</div><div class="v">${allDelays.length ? `Klientët paguajnë mesatarisht <b>${pl(avg(allDelays), 'ditë', 'ditë')}</b> pas faturimit` : '<span class="muted">Ende pa të dhëna</span>'}</div></div>
+    </div>`);
+
+  return { title: 'Pasqyra', back: '#/home', tab: 'home', body };
 }
 
 /* ═══════════════ Cilësimet: forma ═══════════════ */
@@ -1605,6 +1999,8 @@ function quoteSettingsForm() {
       { name: 'quoteNext', label: 'Numri tjetër', type: 'number' },
       { name: 'quoteValidDays', label: 'Vlefshmëria e ofertës (ditë)', type: 'number' },
       { name: 'quoteTerms', label: 'Kushtet standarde', type: 'textarea', rows: 4 },
+      { name: 'hourRate', label: `Ora e punës (${S.settings.currency}/orë)`, type: 'number', row: true, group: 'Tarifat e punës' },
+      { name: 'kmRate', label: `Kilometri (${S.settings.currency}/km)`, type: 'number', hint: 'Përdoren te punët e reja për llogaritjen e çmimit' },
     ],
     onSave: async (v) => {
       v.quoteNext = Math.max(1, Math.round(num(v.quoteNext) || 1));
@@ -1720,6 +2116,14 @@ const ACTIONS = {
   'quote-whatsapp': (el) => whatsappQuote(+el.dataset.id),
   'quote-payment': (el) => quotePaymentForm(+el.dataset.id),
   'statement': (el) => openStatement(+el.dataset.id),
+  'wa-app': () => setWaApp(),
+  'wa-chat': (el) => { const c = getC(+el.dataset.id); if (c) sendWhatsAppText(waNumber(c.phone), ''); },
+  'job-report': (el) => openReport(+el.dataset.id),
+  'cat-new': () => catalogForm(null),
+  'cat-open': (el) => catalogItemSheet(el.dataset.id),
+  'cat-import': () => catalogImport(),
+  'stats-year': (el) => location.replace(`#/stats?y=${el.dataset.y}`),
+  'stats-month': (el) => location.replace(`#/stats?y=${el.dataset.y}&m=${el.dataset.m}`),
   'quote-download': (el) => downloadQuote(+el.dataset.id),
   'edit-company': () => companyForm(),
   'edit-quote-settings': () => quoteSettingsForm(),
