@@ -1,0 +1,158 @@
+/* Atlas — oferta PDF (A4), e gjeneruar në telefon pa internet. */
+'use strict';
+
+function buildQuotePdf(q) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const s = S.settings;
+  const c = getC(q.customerId);
+  const T = quoteTotals(q);
+  const cur = s.currency;
+  const m = (n) => `${fmtNum(n)} ${cur}`;
+  const qtyTxt = (n) => fmtNum(n).replace(/,00$/, '');
+
+  const L = 18, R = 192, W = R - L;
+  const PAGE_H = 297, BOTTOM = 275;
+  const ACCENT = [0, 103, 192], TEXT = [27, 27, 27], GREY = [100, 100, 100], LINE = [220, 220, 220], FILL = [243, 246, 250];
+  let y = 20;
+
+  const color = (rgb) => doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+  const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size); };
+  const hr = (yy, col = LINE) => { doc.setDrawColor(col[0], col[1], col[2]); doc.setLineWidth(0.3); doc.line(L, yy, R, yy); };
+
+  // ── Koka: firma majtas, OFERTË djathtas ──
+  font('bold', 15); color(TEXT);
+  const company = s.companyName || 'Oferta';
+  const compLines = doc.splitTextToSize(company, 105);
+  doc.text(compLines, L, y);
+  let yl = y + compLines.length * 6;
+  font('normal', 9); color(GREY);
+  for (const line of [s.companyAddress, s.companyPhone ? 'Tel: ' + s.companyPhone : '', s.companyEmail, s.companyNipt ? 'NIPT: ' + s.companyNipt : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 105);
+    doc.text(ls, L, yl);
+    yl += ls.length * 4.4;
+  }
+
+  font('bold', 22); color(ACCENT);
+  doc.text('OFERTË', R, y + 1, { align: 'right' });
+  font('bold', 10); color(TEXT);
+  doc.text(q.number || '', R, y + 9, { align: 'right' });
+  font('normal', 9); color(GREY);
+  let yr = y + 15;
+  if (q.date) { doc.text('Data: ' + fmtDateNum(q.date), R, yr, { align: 'right' }); yr += 4.6; }
+  if (q.date && num(q.validDays)) { doc.text('E vlefshme deri: ' + fmtDateNum(addDays(q.date, num(q.validDays))), R, yr, { align: 'right' }); yr += 4.6; }
+
+  y = Math.max(yl, yr) + 6;
+  hr(y);
+  y += 8;
+
+  // ── Klienti dhe objekti ──
+  font('bold', 8); color(GREY);
+  doc.text('PËR', L, y);
+  if (q.title) doc.text('OBJEKTI', 112, y);
+  y += 5;
+  let yc = y, yo = y;
+  if (c) {
+    font('bold', 11); color(TEXT);
+    const nl = doc.splitTextToSize(c.name, 88);
+    doc.text(nl, L, yc); yc += nl.length * 5;
+    font('normal', 9); color(GREY);
+    for (const line of [c.contact, c.address, c.phone ? 'Tel: ' + c.phone : '', c.email, c.nipt ? 'NIPT: ' + c.nipt : ''].filter(Boolean)) {
+      const ls = doc.splitTextToSize(line, 88);
+      doc.text(ls, L, yc); yc += ls.length * 4.4;
+    }
+  } else {
+    font('normal', 10); color(GREY);
+    doc.text('—', L, yc); yc += 5;
+  }
+  if (q.title) {
+    font('normal', 10); color(TEXT);
+    const tl = doc.splitTextToSize(q.title, R - 112);
+    doc.text(tl, 112, yo); yo += tl.length * 5;
+  }
+  y = Math.max(yc, yo) + 8;
+
+  // ── Tabela e artikujve ──
+  const COL = { nr: L + 2, desc: L + 10, qty: 125, unit: 128, price: 166, total: R - 2 };
+  const DESC_W = 84;
+  const tableHead = () => {
+    doc.setFillColor(FILL[0], FILL[1], FILL[2]);
+    doc.rect(L, y - 5, W, 8, 'F');
+    font('bold', 8.5); color(GREY);
+    doc.text('Nr', COL.nr, y);
+    doc.text('Përshkrimi', COL.desc, y);
+    doc.text('Sasia', COL.qty, y, { align: 'right' });
+    doc.text('Njësia', COL.unit, y);
+    doc.text('Çmimi', COL.price, y, { align: 'right' });
+    doc.text('Totali', COL.total, y, { align: 'right' });
+    y += 7;
+  };
+  const newPage = () => { doc.addPage(); y = 20; tableHead(); };
+  tableHead();
+
+  (q.items || []).forEach((it, i) => {
+    font('normal', 9.5);
+    const lines = doc.splitTextToSize(it.desc || '', DESC_W);
+    const h = Math.max(1, lines.length) * 4.6 + 3;
+    if (y + h > BOTTOM) newPage();
+    color(GREY); doc.text(String(i + 1), COL.nr, y);
+    color(TEXT); doc.text(lines, COL.desc, y);
+    doc.text(qtyTxt(it.qty), COL.qty, y, { align: 'right' });
+    color(GREY); doc.text(it.unit || '', COL.unit, y);
+    color(TEXT); doc.text(m(it.price), COL.price, y, { align: 'right' });
+    font('bold', 9.5); doc.text(m(num(it.qty) * num(it.price)), COL.total, y, { align: 'right' });
+    y += h;
+    doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.2); doc.line(L, y - 3.5, R, y - 3.5);
+  });
+
+  // ── Totalet ──
+  const totalsRows = [['Nëntotali', m(T.sub)]];
+  if (num(q.discount)) totalsRows.push([`Zbritje ${qtyTxt(q.discount)}%`, '-' + m(T.disc)]);
+  totalsRows.push([`TVSH ${qtyTxt(q.vat)}%`, m(T.vat)]);
+  if (y + totalsRows.length * 6 + 14 > BOTTOM) { doc.addPage(); y = 20; }
+  y += 3;
+  font('normal', 10);
+  for (const [k, v] of totalsRows) {
+    color(GREY); doc.text(k, 140, y);
+    color(TEXT); doc.text(v, R - 2, y, { align: 'right' });
+    y += 6;
+  }
+  doc.setDrawColor(ACCENT[0], ACCENT[1], ACCENT[2]); doc.setLineWidth(0.5); doc.line(138, y - 2, R, y - 2);
+  y += 4;
+  font('bold', 13); color(ACCENT);
+  doc.text('TOTALI', 140, y);
+  doc.text(m(T.total), R - 2, y, { align: 'right' });
+  y += 12;
+
+  // ── Shënime dhe kushte ──
+  const block = (title, text) => {
+    if (!text) return;
+    font('normal', 9);
+    const lines = doc.splitTextToSize(text, W);
+    if (y + 6 + lines.length * 4.4 > BOTTOM) { doc.addPage(); y = 20; }
+    font('bold', 8); color(GREY); doc.text(title, L, y); y += 5;
+    font('normal', 9); color(TEXT); doc.text(lines, L, y); y += lines.length * 4.4 + 6;
+  };
+  block('SHËNIME', q.notes);
+  block('KUSHTET', q.terms);
+
+  // ── Firmat ──
+  if (y + 22 > BOTTOM) { doc.addPage(); y = 20; }
+  y = Math.max(y + 10, 250);
+  if (y > BOTTOM - 8) y = BOTTOM - 8;
+  doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.3);
+  doc.line(L, y, L + 60, y);
+  doc.line(R - 60, y, R, y);
+  font('normal', 8.5); color(GREY);
+  doc.text('Për ofruesin', L, y + 5);
+  doc.text('Për klientin (pranuar)', R, y + 5, { align: 'right' });
+
+  // ── Fundi i faqes ──
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    font('normal', 7.5); color([150, 150, 150]);
+    doc.text(`${q.number || ''}  ·  Faqe ${p}/${pages}`, R, PAGE_H - 10, { align: 'right' });
+  }
+  return doc.output('blob');
+}
