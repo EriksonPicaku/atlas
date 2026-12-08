@@ -1,0 +1,8 @@
+{
+  "appId": "al.atlas.app",
+  "appName": "Atlas",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#f3f3f3"
+  }
+}

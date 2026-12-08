@@ -1,0 +1,58 @@
+name: Ndërto APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalo paketat
+        run: npm ci
+
+      - name: Sinkronizo app-in me Android
+        run: npx cap sync android
+
+      - name: Ndërto APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Riemërto në atlas.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk atlas.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-apk
+          path: atlas.apk
+
+      - name: Publiko te Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Atlas 1.0.${{ github.run_number }}
+          body: "Shkarko atlas.apk dhe instaloje në telefon. Instalohet sipër versionit të vjetër pa humbur të dhënat."
+          files: atlas.apk
+          make_latest: true

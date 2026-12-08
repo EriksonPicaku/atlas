@@ -3,6 +3,8 @@
 'use strict';
 
 const APP_VERSION = '1.0.0';
+/* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
+const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
 /* ═══════════════ Gjendja ═══════════════ */
 const S = { settings: null, customers: [], jobs: [], payments: [], quotes: [] };
@@ -581,7 +583,7 @@ function viewQuote(id) {
 
   body += `<div class="btn-row">
     <button class="btn primary" data-action="quote-share" data-id="${id}">${icon('share')} Ndaj PDF</button>
-    <button class="btn" data-action="quote-download" data-id="${id}">${icon('download')} Shkarko PDF</button></div>`;
+    ${NATIVE ? '' : `<button class="btn" data-action="quote-download" data-id="${id}">${icon('download')} Shkarko PDF</button>`}</div>`;
 
   body += `<div class="section" style="margin-top:16px"><div class="seg">${Object.entries(QUOTE_STATUS).map(([k, s]) =>
     `<button class="c-${s.c}${q.status === k ? ' on' : ''}" data-action="quote-status" data-id="${id}" data-status="${k}">${s.label}</button>`).join('')}</div></div>`;
@@ -633,18 +635,21 @@ function viewSettings() {
       <div class="muted" style="margin-top:4px">${counts}</div>
       <div class="btn-row">
         <button class="btn primary" data-action="backup-share">${icon('share')} Ruaj / Dërgo</button>
-        <button class="btn" data-action="backup-download">${icon('download')} Shkarko</button>
+        ${NATIVE ? '' : `<button class="btn" data-action="backup-download">${icon('download')} Shkarko</button>`}
       </div>
       <div class="btn-row"><button class="btn" data-action="restore">${icon('upload')} Rikthe nga backup</button></div>
       <div class="muted" style="margin-top:10px">"Ruaj / Dërgo" të lejon ta ruash në Google Drive, ta dërgosh në WhatsApp ose email. Rikthimi zëvendëson të gjitha të dhënat aktuale.</div>
     </div>`);
 
-  const persistTxt = persisted === true ? '<span style="color:var(--ok)">E mbrojtur. Android nuk i fshin vetë.</span>'
+  const persistTxt = NATIVE ? '<span style="color:var(--ok)">Të dhënat ruhen brenda app-it Atlas.</span>'
+    : persisted === true ? '<span style="color:var(--ok)">E mbrojtur. Android nuk i fshin vetë.</span>'
     : persisted === false ? '<span style="color:var(--warn)">Jo e garantuar. Instaloje në ekranin kryesor dhe bëj backup rregullisht.</span>'
       : '<span class="muted">Duke kontrolluar…</span>';
   body += section('Ruajtja në telefon', `<div class="card pad"><div style="font-size:14px">${persistTxt}</div>
       ${installPrompt ? `<div class="btn-row"><button class="btn primary" data-action="install">${icon('install')} Instalo në telefon</button></div>` : ''}
-      <div class="muted" style="margin-top:8px">Të dhënat ruhen vetëm në këtë telefon, brenda Chrome. Mos bëj "Clear data" te Chrome pa pasur backup.</div></div>`);
+      <div class="muted" style="margin-top:8px">${NATIVE
+        ? 'Fshihen vetëm nëse çinstalon Atlas ose bën "Clear data" te Atlas. Përditësimet e APK-së nuk i prekin.'
+        : 'Të dhënat ruhen vetëm në këtë telefon, brenda Chrome. Mos bëj "Clear data" te Chrome pa pasur backup.'}</div></div>`);
 
   body += section('Zona e rrezikshme', `<div class="card pad"><button class="btn danger block" data-action="wipe">${icon('trash')} Fshi të gjitha të dhënat</button></div>`);
   body += `<div class="version">Atlas ${APP_VERSION}</div>`;
@@ -1191,6 +1196,11 @@ async function shareQuote(id) {
   if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
   const blob = buildQuotePdf(q);
   const name = quoteFileName(q);
+  if (NATIVE) {
+    const done = await nativeShareFile(blob, name, `Oferta ${q.number}`);
+    if (done && q.status === 'draft') toast('PDF u nda', 'Shëno "Dërguar"', () => setQuoteStatus(id, 'sent'));
+    return;
+  }
   const file = new File([blob], name, { type: 'application/pdf' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -1210,6 +1220,27 @@ function downloadQuote(id) {
   if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
   downloadBlob(buildQuotePdf(q), quoteFileName(q));
   toast('PDF u shkarkua');
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+/* APK: shkruan skedarin në app dhe hap menunë "Ndaj" të Android-it (WhatsApp, Drive, Email, Files…) */
+async function nativeShareFile(blob, name, title) {
+  const { Filesystem, Share } = window.Capacitor.Plugins;
+  const data = await blobToBase64(blob);
+  const res = await Filesystem.writeFile({ path: name, data, directory: 'CACHE' });
+  try {
+    await Share.share({ title, files: [res.uri], dialogTitle: title });
+  } catch (e) {
+    if (/cancel/i.test(String(e && (e.message || e)))) return false;
+    throw e;
+  }
+  return true;
 }
 function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -1277,6 +1308,11 @@ async function markBackup() { S.settings.lastBackup = Date.now(); await saveSett
 async function backupShare() {
   const blob = new Blob([JSON.stringify(backupData())], { type: 'application/json' });
   const name = backupName();
+  if (NATIVE) {
+    const done = await nativeShareFile(blob, name, 'Atlas backup');
+    if (done) { await markBackup(); toast('Backup u ruajt'); }
+    return;
+  }
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -1301,7 +1337,7 @@ async function backupDownload() {
 function restorePick() {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = '.json,application/json';
+  if (!NATIVE) input.accept = '.json,application/json';
   input.onchange = async () => {
     const f = input.files[0];
     if (!f) return;
@@ -1417,7 +1453,7 @@ async function boot() {
   navDepth = 1;
   render();
   requestPersist();
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
