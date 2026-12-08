@@ -1,6 +1,6 @@
 /* Atlas — service worker: e bën app-in të punojë pa internet.
    Kur ka internet merr versionin më të ri; pa internet përdor kopjen e ruajtur. */
-const CACHE = 'atlas-v1.2.0';
+const CACHE = 'atlas-v1.3.0';
 const ASSETS = [
   './', './index.html', './app.css', './app.js', './db.js', './pdf.js', './jspdf.min.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable.png',

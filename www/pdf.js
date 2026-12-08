@@ -156,3 +156,119 @@ function buildQuotePdf(q) {
   }
   return doc.output('blob');
 }
+
+/* Nxjerrje llogarie për klientin: vetëm detyrimet e papaguara.
+   Nuk përfshin shpenzimet, shënimet e brendshme apo mënyrën e pagesës. */
+function buildStatementPdf(customerId) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const s = S.settings;
+  const c = getC(customerId);
+  const cur = s.currency;
+  const m = (n) => `${fmtNum(n)} ${cur}`;
+  const today = todayISO();
+  const rows = S.payments.filter((p) => p.customerId === customerId && dueOf(p) > 0)
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+  const L = 18, R = 192, W = R - L;
+  const PAGE_H = 297, BOTTOM = 275;
+  const ACCENT = [0, 103, 192], TEXT = [27, 27, 27], GREY = [100, 100, 100], LINE = [220, 220, 220], FILL = [243, 246, 250], RED = [196, 43, 28];
+  let y = 20;
+  const color = (rgb) => doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+  const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size); };
+  const hr = (yy) => { doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.3); doc.line(L, yy, R, yy); };
+
+  // ── Koka ──
+  font('bold', 15); color(TEXT);
+  const compLines = doc.splitTextToSize(s.companyName || '', 100);
+  if (s.companyName) doc.text(compLines, L, y);
+  let yl = y + (s.companyName ? compLines.length * 6 : 0);
+  font('normal', 9); color(GREY);
+  for (const line of [s.companyAddress, s.companyPhone ? 'Tel: ' + s.companyPhone : '', s.companyEmail, s.companyNipt ? 'NIPT: ' + s.companyNipt : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 100);
+    doc.text(ls, L, yl); yl += ls.length * 4.4;
+  }
+  font('bold', 18); color(ACCENT);
+  doc.text('NXJERRJE LLOGARIE', R, y + 1, { align: 'right' });
+  font('normal', 9); color(GREY);
+  doc.text('Gjendja më: ' + fmtDateNum(today), R, y + 9, { align: 'right' });
+  y = Math.max(yl, y + 14) + 6;
+  hr(y); y += 8;
+
+  // ── Klienti ──
+  font('bold', 8); color(GREY); doc.text('KLIENTI', L, y); y += 5;
+  font('bold', 11); color(TEXT);
+  const nl = doc.splitTextToSize(c ? c.name : '—', 120);
+  doc.text(nl, L, y); y += nl.length * 5;
+  font('normal', 9); color(GREY);
+  for (const line of [c?.contact, c?.address, c?.nipt ? 'NIPT: ' + c.nipt : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 120);
+    doc.text(ls, L, y); y += ls.length * 4.4;
+  }
+  y += 8;
+
+  // ── Tabela ──
+  const COL = { nr: L + 2, date: L + 9, desc: L + 30, due: 99, amount: 143, paid: 167, rest: R - 2 };
+  const DESC_W = 49;
+  const head = () => {
+    doc.setFillColor(FILL[0], FILL[1], FILL[2]); doc.rect(L, y - 5, W, 8, 'F');
+    font('bold', 8.5); color(GREY);
+    doc.text('Nr', COL.nr, y); doc.text('Data', COL.date, y); doc.text('Përshkrimi', COL.desc, y);
+    doc.text('Afati', COL.due, y);
+    doc.text('Shuma', COL.amount, y, { align: 'right' }); doc.text('Paguar', COL.paid, y, { align: 'right' });
+    doc.text('Mbetur', COL.rest, y, { align: 'right' });
+    y += 7;
+  };
+  head();
+  if (!rows.length) { font('normal', 10); color(GREY); doc.text('Nuk ka detyrime të papaguara.', COL.desc, y); y += 8; }
+  rows.forEach((p, i) => {
+    const job = p.jobId ? getJ(p.jobId) : null;
+    const desc = p.description || job?.title || 'Shërbim';
+    font('normal', 9.5);
+    const lines = doc.splitTextToSize(desc, DESC_W);
+    const late = p.dueDate && p.dueDate < today;
+    const h = Math.max(lines.length, late ? 2 : 1) * 4.6 + 3;
+    if (y + h > BOTTOM) { doc.addPage(); y = 20; head(); }
+    color(GREY); doc.text(String(i + 1), COL.nr, y);
+    color(TEXT); doc.text(p.date ? fmtDateNum(p.date) : '', COL.date, y);
+    doc.text(lines, COL.desc, y);
+    if (p.dueDate) {
+      color(late ? RED : TEXT); doc.text(fmtDateNum(p.dueDate), COL.due, y);
+      if (late) { font('normal', 7.5); doc.text(`${daysBetween(p.dueDate, today)} ditë vonesë`, COL.due, y + 4); font('normal', 9.5); }
+    }
+    font('normal', 9); color(TEXT); doc.text(m(p.amount), COL.amount, y, { align: 'right' });
+    color(GREY); doc.text(paidOf(p) ? m(paidOf(p)) : '-', COL.paid, y, { align: 'right' });
+    font('bold', 9); color(TEXT); doc.text(m(dueOf(p)), COL.rest, y, { align: 'right' });
+    y += h;
+    doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.2); doc.line(L, y - 3.5, R, y - 3.5);
+  });
+
+  // ── Totalet ──
+  const total = r2(sum(rows, 'amount')), paid = r2(sum(rows, paidOf)), rest = r2(sum(rows, dueOf));
+  if (y + 34 > BOTTOM) { doc.addPage(); y = 20; }
+  y += 3;
+  font('normal', 10);
+  for (const [k, v] of [['Totali i faturuar', m(total)], ['Paguar deri tani', m(paid)]]) {
+    color(GREY); doc.text(k, 98, y); color(TEXT); doc.text(v, R - 2, y, { align: 'right' }); y += 6;
+  }
+  doc.setDrawColor(ACCENT[0], ACCENT[1], ACCENT[2]); doc.setLineWidth(0.5); doc.line(96, y - 2, R, y - 2);
+  y += 4;
+  font('bold', 12); color(ACCENT);
+  doc.text('MBETUR PËR T\'U PAGUAR', 98, y);
+  doc.text(m(rest), R - 2, y, { align: 'right' });
+  y += 14;
+
+  if (rest > 0) {
+    font('normal', 9.5); color(TEXT);
+    const note = doc.splitTextToSize('Ju lutemi kryeni pagesën e shumës së mbetur. Nëse pagesa është kryer ndërkohë, ju lutemi injoroni këtë njoftim. Faleminderit për bashkëpunimin.', W);
+    doc.text(note, L, y);
+  }
+
+  const pages = doc.getNumberOfPages();
+  for (let pg = 1; pg <= pages; pg++) {
+    doc.setPage(pg);
+    font('normal', 7.5); color([150, 150, 150]);
+    doc.text(`Nxjerrje llogarie · ${c ? c.name : ''} · ${fmtDateNum(today)}  ·  Faqe ${pg}/${pages}`, R, PAGE_H - 10, { align: 'right' });
+  }
+  return doc.output('blob');
+}

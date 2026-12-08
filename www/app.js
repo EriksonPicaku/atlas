@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -477,7 +477,8 @@ function viewCustomer(id) {
   body += `<div class="card" style="margin-top:8px"><div class="money-grid">
     <div><span>Detyrim</span><b style="color:${bal > 0 ? 'var(--warn)' : 'inherit'}">${money(bal)}</b></div>
     <div><span>Paguar gjithsej</span><b>${money(paid)}</b></div>
-    <div><span>Punë</span><b>${jobs.length}</b></div></div></div>`;
+    <div><span>Punë</span><b>${jobs.length}</b></div></div></div>
+    ${bal > 0 ? `<div class="btn-row"><button class="btn primary" data-action="statement" data-id="${id}">${icon('doc')} Nxjerrje llogarie</button></div>` : ''}`;
 
   const info = [
     ['Telefoni', c.phone], ['Email', c.email], ['Adresa', c.address], ['NIPT', c.nipt], ['Shënime', c.notes],
@@ -943,21 +944,35 @@ function jobForm(j, preset = {}) {
       const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price, qty: v.qty === '' || !(v.qty > 0) ? 1 : v.qty });
       if (!j && preset.quoteId) obj.quoteId = preset.quoteId;
       const saved = await save('jobs', obj);
-      toast(j ? 'Puna u ruajt' : 'Puna u shtua');
+      const bill = obj.status === 'done' && (!j || j.status !== 'done') ? await autoBillJob(saved) : null;
+      if (bill) toast(`Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
+      else toast(j ? 'Puna u ruajt' : 'Puna u shtua');
       return () => { if (j) render(); else location.hash = `#/job/${saved.id}`; };
     },
   });
 }
 
+/* Kur puna mbyllet, vlera e pafaturuar bëhet pagesë "Pa paguar" (në pritje). */
+async function autoBillJob(j) {
+  if (!j || j.status !== 'done') return null;
+  const rest = r2(jobTotal(j) - jobBilled(j.id));
+  if (!(rest > 0)) return null;
+  return save('payments', {
+    type: 'income', customerId: j.customerId ?? null, jobId: j.id, quoteId: j.quoteId || undefined,
+    amount: rest, description: j.title, date: todayISO(), dueDate: addDays(todayISO(), 15),
+    method: 'cash', status: 'pending', paid: [], auto: true,
+  });
+}
 async function setJobStatus(id, status) {
   const j = getJ(id);
   if (!j || j.status === status) return;
   j.status = status;
   await save('jobs', j);
   render();
-  const remaining = jobTotal(j) - jobBilled(id);
-  if (status === 'done' && remaining > 0) {
-    toast(`Puna u mbyll. Mbeten ${money(remaining)} pa faturuar.`, 'Shto pagesë', () => paymentForm(null, { jobId: id }));
+  const bill = status === 'done' ? await autoBillJob(j) : null;
+  if (bill) {
+    render();
+    toast(`Puna u mbyll · ${money(bill.amount)} në pritje pagese`, 'Hap', () => openPayment(bill.id));
   } else {
     toast('Statusi: ' + JOB_STATUS[status].label);
   }
@@ -1367,36 +1382,78 @@ async function whatsappQuote(id) {
   const T = quoteTotals(q);
   const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
   const text = `Përshëndetje${c && c.contact ? ' ' + c.contact : ''},\nju dërgoj ofertën ${q.number}${q.title ? ' – ' + q.title : ''}.\nTotali: ${money(T.total)}${firm}`;
-  const blob = buildQuotePdf(q);
-  const name = quoteFileName(q);
   const markSent = () => { if (q.status === 'draft') setQuoteStatus(id, 'sent'); };
-
+  if (await sendPdfWhatsApp(buildQuotePdf(q), quoteFileName(q), phone, text, `Oferta ${q.number}`)) markSent();
+}
+/* Dërgon një PDF direkt në bisedën WhatsApp të numrit. Kthen true nëse u dërgua. */
+async function sendPdfWhatsApp(blob, name, phone, text, title) {
   if (NATIVE) {
     const WA = window.Capacitor.Plugins.WhatsAppShare;
     try {
       const data = await blobToBase64(blob);
       await window.Capacitor.Plugins.Filesystem.writeFile({ path: name, data, directory: 'CACHE' });
       await WA.shareFile({ name, phone, text });
-      markSent();
+      return true;
     } catch (e) {
       if (e && e.code === 'WHATSAPP_NOT_INSTALLED') {
         toast('WhatsApp nuk u gjet — po hap menunë Ndaj');
-        if (await nativeShareFile(blob, name, `Oferta ${q.number}`)) markSent();
-      } else {
-        toast('Gabim: ' + (e && e.message || e));
+        return await nativeShareFile(blob, name, title);
       }
+      toast('Gabim: ' + (e && e.message || e));
+      return false;
     }
-    return;
   }
   // Web: ndaj skedarin nëse lejohet, përndryshe shkarko + hap bisedën
   const file = new File([blob], name, { type: 'application/pdf' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], text }); markSent(); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], text }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
   }
   downloadBlob(blob, name);
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
   toast('PDF u shkarkua — bashkangjite në WhatsApp');
+  return true;
+}
+
+/* ═══════════════ Nxjerrje llogarie për klientin ═══════════════ */
+function statementFileName(c) {
+  const n = (c?.name || '').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '');
+  return `Nxjerrje_llogarie_${n || 'klienti'}_${todayISO()}.pdf`;
+}
+function openStatement(id) {
+  const c = getC(id);
+  if (!c) return;
+  const open = S.payments.filter((p) => p.customerId === id && dueOf(p) > 0);
+  if (!open.length) { toast('Klienti nuk ka detyrime të papaguara'); return; }
+  if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
+  const rest = r2(sum(open, dueOf));
+  const late = open.filter(isOverdue).length;
+  const head = `<b>Nxjerrje llogarie</b><span class="amount warn">${money(rest)}</span>
+    <div class="muted" style="margin-top:4px">${esc(c.name)} · ${pl(open.length, 'detyrim i hapur', 'detyrime të hapura')}${late ? ` · <span style="color:var(--bad)">${late} me vonesë</span>` : ''}</div>`;
+  const body = `<div class="muted" style="font-size:13px;padding:4px 0 8px">PDF përmban vetëm detyrimet e papaguara: data, përshkrimi, afati, shuma, paguar, mbetur. Shënimet e tua dhe shpenzimet nuk përfshihen.</div>`;
+  const items = [];
+  if (c.phone) items.push({ icon: 'whatsapp', label: 'Dërgo në WhatsApp të klientit', run: () => statementWhatsApp(id) });
+  items.push({ icon: 'share', label: 'Ndaj PDF', run: () => statementShare(id) });
+  if (!NATIVE) items.push({ icon: 'download', label: 'Shkarko PDF', run: () => { downloadBlob(buildStatementPdf(id), statementFileName(c)); toast('PDF u shkarkua'); } });
+  actionSheet(head, body, items);
+}
+async function statementWhatsApp(id) {
+  const c = getC(id);
+  const rest = r2(sum(S.payments.filter((p) => p.customerId === id), dueOf));
+  const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+  const text = `Përshëndetje${c.contact ? ' ' + c.contact : ''},\nju dërgoj nxjerrjen e llogarisë më ${fmtDate(todayISO(), true)}.\nShuma e mbetur për t'u paguar: ${money(rest)}${firm}`;
+  await sendPdfWhatsApp(buildStatementPdf(id), statementFileName(c), waNumber(c.phone), text, 'Nxjerrje llogarie');
+}
+async function statementShare(id) {
+  const c = getC(id);
+  const blob = buildStatementPdf(id), name = statementFileName(c);
+  if (NATIVE) { await nativeShareFile(blob, name, 'Nxjerrje llogarie'); return; }
+  const file = new File([blob], name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  downloadBlob(blob, name);
+  toast('PDF u shkarkua');
 }
 function downloadQuote(id) {
   const q = getQ(id);
@@ -1662,6 +1719,7 @@ const ACTIONS = {
   'quote-share': (el) => shareQuote(+el.dataset.id),
   'quote-whatsapp': (el) => whatsappQuote(+el.dataset.id),
   'quote-payment': (el) => quotePaymentForm(+el.dataset.id),
+  'statement': (el) => openStatement(+el.dataset.id),
   'quote-download': (el) => downloadQuote(+el.dataset.id),
   'edit-company': () => companyForm(),
   'edit-quote-settings': () => quoteSettingsForm(),
@@ -1738,6 +1796,11 @@ async function boot() {
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (parseHash().parts[0] === 'settings') render(); });
   if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/home');
   navDepth = 1;
+  if (!S.settings.autoBillDone) {
+    for (const j of S.jobs.filter((x) => x.status === 'done')) await autoBillJob(j);
+    S.settings.autoBillDone = true;
+    await saveSettings();
+  }
   render();
   requestPersist();
   if (NATIVE) setupNotifications();
