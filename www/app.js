@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -24,6 +24,8 @@ const DEFAULT_SETTINGS = {
   quoteValidDays: 30,
   quoteTerms: 'Oferta është e vlefshme 30 ditë nga data e lëshimit.\nPagesa kryhet brenda 15 ditëve nga përfundimi i punës.',
   lastBackup: null,
+  notifEnabled: true,
+  notifHour: '08:00',
 };
 
 const JOB_STATUS = {
@@ -61,6 +63,7 @@ const ICONS = {
   chat: '<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  whatsapp: '<path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z"/><path d="M9.3 8.6c-.4 1.6.9 4 2.6 5.4 1.3 1 2.6 1.4 3.5 1l.6-1.3-1.8-1-1 .8c-.8-.4-1.6-1.2-2-2l.7-1-1-1.8Z"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
@@ -231,6 +234,7 @@ function parseHash() {
 }
 
 function render() {
+  queueDigest();
   const { parts, q, path } = parseHash();
   const [route, idStr] = parts;
   const id = Number(idStr);
@@ -582,8 +586,10 @@ function viewQuote(id) {
     <div class="sub">${q.date ? 'Data ' + esc(fmtDate(q.date, true)) : ''}${valid ? ' · e vlefshme deri ' + esc(fmtDate(valid, true)) : ''}</div></div>`;
 
   body += `<div class="btn-row">
+    <button class="btn wa" data-action="quote-whatsapp" data-id="${id}">${icon('whatsapp')} WhatsApp</button>
     <button class="btn primary" data-action="quote-share" data-id="${id}">${icon('share')} Ndaj PDF</button>
-    ${NATIVE ? '' : `<button class="btn" data-action="quote-download" data-id="${id}">${icon('download')} Shkarko PDF</button>`}</div>`;
+    ${NATIVE ? '' : `<button class="btn" data-action="quote-download" data-id="${id}">${icon('download')} Shkarko PDF</button>`}</div>
+    ${c && !c.phone ? `<div class="muted" style="margin-top:6px;font-size:13px">Klienti nuk ka numër telefoni — WhatsApp do të të kërkojë të zgjedhësh bisedën.</div>` : ''}`;
 
   body += `<div class="section" style="margin-top:16px"><div class="seg">${Object.entries(QUOTE_STATUS).map(([k, s]) =>
     `<button class="c-${s.c}${q.status === k ? ' on' : ''}" data-action="quote-status" data-id="${id}" data-status="${k}">${s.label}</button>`).join('')}</div></div>`;
@@ -629,6 +635,13 @@ function viewSettings() {
       <div class="info-row"><div class="k">Numri tjetër</div><div class="v">${esc(nextQuoteNumber())}</div></div>
       <div class="info-row"><div class="k">Vlefshmëria</div><div class="v">${num(s.quoteValidDays)} ditë</div></div>
     </div><div class="btn-row"><button class="btn" data-action="edit-quote-settings">${icon('edit')} Ndrysho</button></div>`);
+
+  body += section('Njoftimet', `<div class="card info">
+      <div class="info-row"><div class="k">Përmbledhja ditore</div><div class="v">${s.notifEnabled ? 'Aktive, çdo ditë në orën <b>' + esc(s.notifHour) + '</b>' : '<span class="muted">Joaktive</span>'}</div></div>
+      <div class="info-row"><div class="k">Përmban</div><div class="v">Punët e sotme, punët e pambyllura, pagesat që skadojnë sot dhe pagesat me vonesë</div></div>
+    </div><div class="btn-row"><button class="btn" data-action="edit-notif">${icon('edit')} Ndrysho</button>
+      ${NATIVE ? '<button class="btn" data-action="notif-test">Provo tani</button>' : ''}</div>
+      ${NATIVE ? '' : '<div class="muted" style="margin-top:6px">Njoftimet punojnë vetëm në aplikacionin APK.</div>'}`);
 
   body += section('Backup', `<div class="card pad">
       <div style="font-size:14px">${lb ? `Backup-i i fundit: <b>${fmtDate(isoDate(lb), true)}</b>, ora ${String(lb.getHours()).padStart(2, '0')}:${String(lb.getMinutes()).padStart(2, '0')}` : '<b style="color:var(--warn)">Nuk ke bërë asnjë backup.</b>'}</div>
@@ -1123,7 +1136,8 @@ function quoteEditor(q, preset = {}) {
     try {
       if (!obj.number) obj.number = await takeQuoteNumber();
       const saved = await save('quotes', obj);
-      toast(isNew ? `Oferta ${saved.number} u krijua` : 'Oferta u ruajt');
+      if (isNew) toast(`Oferta ${saved.number} u krijua`, 'Dërgo në WhatsApp', () => whatsappQuote(saved.id));
+      else toast('Oferta u ruajt');
       closeSheet(() => { if (isNew) location.hash = `#/quote/${saved.id}`; else render(); });
     } catch (e) {
       toast('Gabim: ' + e.message);
@@ -1214,6 +1228,47 @@ async function shareQuote(id) {
   downloadBlob(blob, name);
   toast('Ky browser nuk ndan dot skedarë — PDF u shkarkua');
 }
+/* Dërgon PDF-në e ofertës direkt në bisedën WhatsApp të klientit */
+async function whatsappQuote(id) {
+  const q = getQ(id);
+  if (!q) return;
+  if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
+  const c = getC(q.customerId);
+  const phone = c ? waNumber(c.phone) : '';
+  const T = quoteTotals(q);
+  const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+  const text = `Përshëndetje${c && c.contact ? ' ' + c.contact : ''},\nju dërgoj ofertën ${q.number}${q.title ? ' – ' + q.title : ''}.\nTotali: ${money(T.total)}${firm}`;
+  const blob = buildQuotePdf(q);
+  const name = quoteFileName(q);
+  const markSent = () => { if (q.status === 'draft') setQuoteStatus(id, 'sent'); };
+
+  if (NATIVE) {
+    const WA = window.Capacitor.Plugins.WhatsAppShare;
+    try {
+      const data = await blobToBase64(blob);
+      await window.Capacitor.Plugins.Filesystem.writeFile({ path: name, data, directory: 'CACHE' });
+      await WA.shareFile({ name, phone, text });
+      markSent();
+    } catch (e) {
+      if (e && e.code === 'WHATSAPP_NOT_INSTALLED') {
+        toast('WhatsApp nuk u gjet — po hap menunë Ndaj');
+        if (await nativeShareFile(blob, name, `Oferta ${q.number}`)) markSent();
+      } else {
+        toast('Gabim: ' + (e && e.message || e));
+      }
+    }
+    return;
+  }
+  // Web: ndaj skedarin nëse lejohet, përndryshe shkarko + hap bisedën
+  const file = new File([blob], name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], text }); markSent(); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  downloadBlob(blob, name);
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+  toast('PDF u shkarkua — bashkangjite në WhatsApp');
+}
 function downloadQuote(id) {
   const q = getQ(id);
   if (!q) return;
@@ -1266,6 +1321,90 @@ function companyForm() {
     ],
     onSave: async (v) => { Object.assign(S.settings, v); await saveSettings(); toast('U ruajt'); return render; },
   });
+}
+
+/* ═══════════════ Njoftimet ditore ═══════════════ */
+function notifForm() {
+  openForm({
+    title: 'Njoftimet',
+    values: { ...S.settings, notifEnabled: S.settings.notifEnabled ? '1' : '0' },
+    fields: [
+      { name: 'notifEnabled', label: 'Përmbledhja ditore', type: 'select', options: [['1', 'Aktive'], ['0', 'Joaktive']] },
+      { name: 'notifHour', label: 'Ora e njoftimit', type: 'time', hint: 'Njoftimi vjen çdo ditë në këtë orë, vetëm nëse ka diçka për të parë.' },
+    ],
+    onSave: async (v) => {
+      S.settings.notifEnabled = v.notifEnabled === '1';
+      S.settings.notifHour = /^\d{2}:\d{2}$/.test(v.notifHour) ? v.notifHour : '08:00';
+      await saveSettings();
+      if (S.settings.notifEnabled && NATIVE) await ensureNotifPermission(true);
+      await scheduleDigest();
+      toast('U ruajt');
+      return render;
+    },
+  });
+}
+
+/* Llogarit përmbajtjen e njoftimit për një ditë të caktuar (YYYY-MM-DD) */
+function digestFor(day) {
+  const active = S.jobs.filter(isActiveJob);
+  const today = active.filter((j) => j.date === day);
+  const late = active.filter((j) => j.date && j.date < day);
+  const unpaid = S.payments.filter((p) => isIncome(p) && p.status !== 'paid' && p.dueDate);
+  const dueToday = unpaid.filter((p) => p.dueDate === day);
+  const overdue = unpaid.filter((p) => p.dueDate < day);
+  const lines = [];
+  if (today.length) lines.push(`Sot: ${pl(today.length, 'punë', 'punë')} – ${today.slice(0, 3).map((j) => j.title).join(', ')}${today.length > 3 ? '…' : ''}`);
+  if (late.length) lines.push(`Pa mbyllur: ${pl(late.length, 'punë', 'punë')} me datë të kaluar`);
+  if (dueToday.length) lines.push(`Skadon sot: ${pl(dueToday.length, 'pagesë', 'pagesa')} · ${money(sum(dueToday, 'amount'))}`);
+  if (overdue.length) lines.push(`Me vonesë: ${pl(overdue.length, 'pagesë', 'pagesa')} · ${money(sum(overdue, 'amount'))}`);
+  if (!lines.length) return null;
+  const title = dueToday.length || overdue.length ? 'Atlas · Afate pagesash dhe punë' : 'Atlas · Punët e tua';
+  return { title, body: lines.join('\n') };
+}
+
+async function ensureNotifPermission(ask) {
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!LN) return false;
+  let st = await LN.checkPermissions();
+  if (st.display !== 'granted' && ask) st = await LN.requestPermissions();
+  return st.display === 'granted';
+}
+
+let digestTimer = null;
+function queueDigest() {
+  if (!NATIVE) return;
+  clearTimeout(digestTimer);
+  digestTimer = setTimeout(() => scheduleDigest().catch((e) => console.warn('njoftime', e)), 800);
+}
+/* Fshin njoftimet e vjetra dhe planifikon 14 ditët e ardhshme me të dhënat aktuale.
+   Thirret sa herë ndryshon diçka, ndaj njoftimi është gjithmonë i përditësuar. */
+async function scheduleDigest() {
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!NATIVE || !LN) return;
+  const pending = await LN.getPending();
+  const mine = (pending.notifications || []).filter((n) => n.id >= 7000 && n.id < 7100);
+  if (mine.length) await LN.cancel({ notifications: mine.map((n) => ({ id: n.id })) });
+  if (!S.settings.notifEnabled) return;
+  if (!(await ensureNotifPermission(false))) return;
+  const [hh, mm] = (S.settings.notifHour || '08:00').split(':').map(Number);
+  const now = new Date();
+  const list = [];
+  for (let i = 0; i < 14; i++) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, hh, mm, 0);
+    if (at <= now) continue;
+    const d = digestFor(isoDate(at));
+    if (!d) continue;
+    list.push({ id: 7000 + i, title: d.title, body: d.body, largeBody: d.body, schedule: { at, allowWhileIdle: true }, smallIcon: 'ic_stat_atlas', iconColor: '#0067C0', extra: { hash: '#/home' } });
+  }
+  if (list.length) await LN.schedule({ notifications: list });
+}
+async function notifTest() {
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!LN) return;
+  if (!(await ensureNotifPermission(true))) { toast('Lejo njoftimet për Atlas te Cilësimet e telefonit'); return; }
+  const d = digestFor(todayISO()) || { title: 'Atlas', body: 'Asgjë urgjente sot. Njoftimi funksionon ✓' };
+  await LN.schedule({ notifications: [{ id: 7999, title: d.title, body: d.body, largeBody: d.body, schedule: { at: new Date(Date.now() + 2000) }, smallIcon: 'ic_stat_atlas', iconColor: '#0067C0' }] });
+  toast('Njoftimi vjen pas 2 sekondash');
 }
 
 function quoteSettingsForm() {
@@ -1392,9 +1531,12 @@ const ACTIONS = {
   'quote-to-job': (el) => quoteToJob(+el.dataset.id),
   'quote-duplicate': (el) => duplicateQuote(+el.dataset.id),
   'quote-share': (el) => shareQuote(+el.dataset.id),
+  'quote-whatsapp': (el) => whatsappQuote(+el.dataset.id),
   'quote-download': (el) => downloadQuote(+el.dataset.id),
   'edit-company': () => companyForm(),
   'edit-quote-settings': () => quoteSettingsForm(),
+  'edit-notif': () => notifForm(),
+  'notif-test': () => notifTest(),
   'backup-share': () => backupShare(),
   'backup-download': () => backupDownload(),
   restore: () => restorePick(),
@@ -1434,6 +1576,15 @@ async function requestPersist() {
   if (parseHash().parts[0] === 'settings') render();
 }
 
+async function setupNotifications() {
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!LN) return;
+  LN.addListener('localNotificationActionPerformed', () => { if (location.hash !== '#/home') location.hash = '#/home'; });
+  try {
+    if (S.settings.notifEnabled) await ensureNotifPermission(true);
+    await scheduleDigest();
+  } catch (e) { console.warn('njoftime', e); }
+}
 async function boot() {
   try {
     await DB.open();
@@ -1453,6 +1604,7 @@ async function boot() {
   navDepth = 1;
   render();
   requestPersist();
+  if (NATIVE) setupNotifications();
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

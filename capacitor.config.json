@@ -3,6 +3,13 @@
   "appName": "Atlas",
   "webDir": "www",
   "android": {
-    "backgroundColor": "#f3f3f3"
+    "backgroundColor": "#f3f3f3",
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_atlas",
+      "iconColor": "#0067C0"
+    }
   }
 }

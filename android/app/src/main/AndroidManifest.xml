@@ -35,6 +35,15 @@
         </provider>
     </application>
 
+    <!-- Lejon app-in të shohë nëse WhatsApp është i instaluar -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.whatsapp.plus" />
+        <package android:name="com.gbwhatsapp" />
+        <package android:name="com.yowhatsapp" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

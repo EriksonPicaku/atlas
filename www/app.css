@@ -26,6 +26,7 @@
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   --nav-h: 64px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -49,7 +50,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .topbar {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 4px;
-  height: 56px; padding: 0 8px 0 16px;
+  height: calc(56px + var(--safe-t)); padding: var(--safe-t) 8px 0 16px;
   background: rgba(243, 243, 243, .92);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
@@ -172,6 +173,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .btn:active { background: var(--neutral-bg); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:active { background: var(--accent-press); }
+.btn.wa { background: #1fa855; border-color: #1fa855; color: #fff; }
+.btn.wa:active { background: #178a45; }
 .btn.danger { color: var(--bad); }
 .btn.block { width: 100%; }
 .btn.sm { min-height: 32px; padding: 4px 12px; font-size: 13px; }
@@ -228,7 +231,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 /* ── Sheets (forms) ──────────────────────── */
 .sheet-wrap { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .3); display: flex; align-items: flex-end; justify-content: center; animation: fade .18s ease-out; }
 .sheet {
-  width: 100%; max-width: 640px; height: 100%; background: var(--bg); display: flex; flex-direction: column;
+  width: 100%; max-width: 640px; height: 100%; background: var(--bg); display: flex; flex-direction: column; padding-top: var(--safe-t);
   animation: up .22s cubic-bezier(.1, .9, .2, 1);
 }
 .sheet-head { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px; flex: none; background: var(--bg); border-bottom: 1px solid var(--stroke); }
