@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -136,7 +136,42 @@ const getQ = (id) => S.quotes.find((x) => x.id === id);
 const cName = (id) => getC(id)?.name || '';
 const isActiveJob = (j) => ACTIVE_JOB.includes(j.status);
 const isIncome = (p) => p.type !== 'expense';
-const isOverdue = (p) => isIncome(p) && p.status !== 'paid' && p.dueDate && p.dueDate < todayISO();
+/* Arkëtimet e një pagese: lista [{date, amount}]. Të dhënat e vjetra pa listë: 'paid' = paguar plotësisht. */
+function payList(p) {
+  if (!isIncome(p)) return [];
+  if (Array.isArray(p.paid) && p.paid.length) return p.paid;
+  if (p.status === 'paid' && !Array.isArray(p.paid)) return [{ date: p.paidDate || p.date || '', amount: num(p.amount) }];
+  return [];
+}
+const r2 = (x) => Math.round(x * 100) / 100;
+const paidOf = (p) => r2(sum(payList(p), 'amount'));
+const dueOf = (p) => (isIncome(p) ? Math.max(0, r2(num(p.amount) - paidOf(p))) : 0);
+const payState = (p) => (!isIncome(p) ? 'expense' : dueOf(p) <= 0 ? 'paid' : paidOf(p) > 0 ? 'partial' : 'pending');
+/* Mban status/paidDate në rregull pas çdo ndryshimi të arkëtimeve */
+function syncPay(p) {
+  if (!isIncome(p)) { p.status = 'paid'; return p; }
+  if (!Array.isArray(p.paid)) p.paid = payList(p).map((x) => ({ ...x }));
+  p.status = payState(p);
+  const last = [...p.paid].sort((a, b) => (a.date || '').localeCompare(b.date || '')).pop();
+  p.paidDate = last ? last.date : '';
+  return p;
+}
+/* Sa është arkëtuar në një muaj (YYYY-MM), duke llogaritur edhe pagesat e pjesshme */
+function collectedIn(month) {
+  let total = 0, count = 0;
+  for (const p of S.payments) for (const x of payList(p)) if ((x.date || '').startsWith(month)) { total += num(x.amount); count++; }
+  return { total: r2(total), count };
+}
+function payBadge(p) {
+  const st = payState(p);
+  if (st === 'expense') return badge('Shpenzim', 'neutral');
+  if (st === 'paid') return badge('Paguar', 'ok');
+  if (isOverdue(p)) return badge(st === 'partial' ? 'Pjesërisht · vonesë' : 'Me vonesë', 'bad');
+  return st === 'partial' ? badge('Pjesërisht', 'accent') : badge('Pa paguar', 'warn');
+}
+const jobQty = (j) => (j.qty === undefined || j.qty === null || j.qty === '' ? 1 : num(j.qty));
+const jobTotal = (j) => r2(num(j.price) * jobQty(j));
+const isOverdue = (p) => dueOf(p) > 0 && p.dueDate && p.dueDate < todayISO();
 
 async function loadAll() {
   const [c, j, p, q, st] = await Promise.all([
@@ -179,10 +214,10 @@ async function removeRecords(list, message, afterHash) {
 }
 
 function customerBalance(id) {
-  return sum(S.payments.filter((p) => p.customerId === id && isIncome(p) && p.status !== 'paid'), 'amount');
+  return r2(sum(S.payments.filter((p) => p.customerId === id), dueOf));
 }
 function jobPaid(id) {
-  return sum(S.payments.filter((p) => p.jobId === id && isIncome(p) && p.status === 'paid'), 'amount');
+  return r2(sum(S.payments.filter((p) => p.jobId === id), paidOf));
 }
 function jobBilled(id) {
   return sum(S.payments.filter((p) => p.jobId === id && isIncome(p)), 'amount');
@@ -282,8 +317,8 @@ function viewHome() {
   const t = todayISO();
   const month = t.slice(0, 7);
   const income = S.payments.filter(isIncome);
-  const pending = income.filter((p) => p.status !== 'paid');
-  const collected = income.filter((p) => p.status === 'paid' && (p.paidDate || p.date || '').startsWith(month));
+  const pending = income.filter((p) => dueOf(p) > 0);
+  const collected = collectedIn(month);
   const active = S.jobs.filter(isActiveJob);
   const openQ = S.quotes.filter((q) => q.status === 'draft' || q.status === 'sent');
   const overdue = pending.filter(isOverdue).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -314,8 +349,8 @@ function viewHome() {
   }
 
   body += `<div class="tiles">
-    <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur</div><div class="tile-value">${money(sum(pending, 'amount'))}</div><div class="tile-sub">${pl(pending.length, 'pagesë', 'pagesa')}${overdue.length ? ` · <span style="color:var(--bad)">${overdue.length} me vonesë</span>` : ''}</div></a>
-    <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar këtë muaj</div><div class="tile-value">${money(sum(collected, 'amount'))}</div><div class="tile-sub">${pl(collected.length, 'pagesë', 'pagesa')}</div></a>
+    <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur</div><div class="tile-value">${money(sum(pending, dueOf))}</div><div class="tile-sub">${pl(pending.length, 'pagesë', 'pagesa')}${overdue.length ? ` · <span style="color:var(--bad)">${overdue.length} me vonesë</span>` : ''}</div></a>
+    <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar këtë muaj</div><div class="tile-value">${money(collected.total)}</div><div class="tile-sub">${pl(collected.count, 'arkëtim', 'arkëtime')}</div></a>
     <a class="tile" href="#/jobs"><div class="tile-label">Punë aktive</div><div class="tile-value">${active.length}</div><div class="tile-sub">${(() => { const w = active.filter((j) => j.status === 'waiting').length; return w ? `${w} ${w === 1 ? 'pret' : 'presin'} pjesë` : '&nbsp;'; })()}</div></a>
     <a class="tile" href="#/quotes?f=open"><div class="tile-label">Oferta në pritje</div><div class="tile-value">${openQ.length}</div><div class="tile-sub">${money(sum(openQ, (q) => quoteTotals(q).total))}</div></a>
   </div>`;
@@ -356,20 +391,22 @@ function jobRow(j) {
   const late = isActiveJob(j) && j.date && j.date < todayISO();
   return `<a class="row" href="#/job/${j.id}"><div class="row-main"><div class="row-title">${esc(j.title)}</div>
     <div class="row-sub"${late ? ' style="color:var(--bad)"' : ''}>${esc(sub)}</div></div>
-    <div class="row-end">${badge(st.label, st.c)}${num(j.price) ? `<span class="muted">${money(j.price)}</span>` : ''}</div></a>`;
+    <div class="row-end">${badge(st.label, st.c)}${jobTotal(j) ? `<span class="muted">${money(jobTotal(j))}</span>` : ''}</div></a>`;
 }
 
 function paymentRow(p) {
   const income = isIncome(p);
   const title = p.description || (income ? 'Pagesë' : 'Shpenzim');
+  const st = payState(p);
   let state;
   if (!income) state = p.date ? fmtDate(p.date) : '';
-  else if (p.status === 'paid') state = 'Paguar ' + (p.paidDate || p.date ? fmtDate(p.paidDate || p.date) : '');
+  else if (st === 'paid') { const d = p.paidDate || payList(p).slice(-1)[0]?.date || p.date; state = 'Paguar ' + (d ? fmtDate(d) : ''); }
   else if (isOverdue(p)) state = `Vonesë ${daysBetween(p.dueDate, todayISO())} ditë`;
   else state = p.dueDate ? 'Afati ' + dayLabel(p.dueDate) : 'Pa paguar';
+  if (st === 'partial') state = `Mbetur ${money(dueOf(p))} · ` + state;
   const sub = [cName(p.customerId), state].filter(Boolean).join(' · ');
-  const b = !income ? badge('Shpenzim', 'neutral') : p.status === 'paid' ? badge('Paguar', 'ok') : isOverdue(p) ? badge('Me vonesë', 'bad') : badge('Pa paguar', 'warn');
-  const cls = !income ? 'neg' : p.status === 'paid' ? 'pos' : 'warn';
+  const b = payBadge(p);
+  const cls = !income ? 'neg' : st === 'paid' ? 'pos' : 'warn';
   return `<div class="row" data-action="open-payment" data-id="${p.id}"><div class="row-main"><div class="row-title">${esc(title)}</div>
     <div class="row-sub">${esc(sub)}</div></div><div class="row-end"><span class="amount ${cls}">${income ? '' : '−'}${money(p.amount)}</span>${b}</div></div>`;
 }
@@ -378,7 +415,7 @@ function quoteRow(q) {
   const st = QUOTE_STATUS[q.status] || QUOTE_STATUS.draft;
   const sub = [q.number, cName(q.customerId), q.date ? fmtDate(q.date) : ''].filter(Boolean).join(' · ');
   return `<a class="row" href="#/quote/${q.id}"><div class="row-main"><div class="row-title">${esc(q.title || q.number)}</div>
-    <div class="row-sub">${esc(sub)}</div></div><div class="row-end"><span class="amount">${money(quoteTotals(q).total)}</span>${badge(st.label, st.c)}</div></a>`;
+    <div class="row-sub">${esc(sub)}</div></div><div class="row-end"><span class="amount">${money(quoteTotals(q).total)}</span>${(() => { const P = quotePay(q); return P.paid > 0 ? (P.due > 0 ? badge('Pjesërisht', 'accent') : badge('Paguar', 'ok')) : badge(st.label, st.c); })()}</div></a>`;
 }
 
 function customerRow(c) {
@@ -424,7 +461,7 @@ function viewCustomer(id) {
   const pays = S.payments.filter((p) => p.customerId === id).sort(paymentSort);
   const quotes = S.quotes.filter((q) => q.customerId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const bal = customerBalance(id);
-  const paid = sum(pays.filter((p) => isIncome(p) && p.status === 'paid'), 'amount');
+  const paid = r2(sum(pays, paidOf));
 
   const contacts = [];
   if (c.phone) {
@@ -481,7 +518,7 @@ function viewJob(id) {
   const c = getC(j.customerId);
   const pays = S.payments.filter((p) => p.jobId === id).sort(paymentSort);
   const paid = jobPaid(id);
-  const price = num(j.price);
+  const price = jobTotal(j);
   const quote = j.quoteId ? getQ(j.quoteId) : null;
 
   let body = `<div class="title-block"><h2>${esc(j.title)}</h2><div class="sub">${c ? `<a href="#/customer/${c.id}">${esc(c.name)}</a>` : 'Pa klient'}${j.date ? ' · ' + esc(fmtDate(j.date, true)) : ''}</div></div>`;
@@ -491,6 +528,7 @@ function viewJob(id) {
 
   const info = [
     ['Data', j.date ? fmtDate(j.date, true) : ''],
+    ['Sasia', num(j.price) && jobQty(j) !== 1 ? `${fmtNum(jobQty(j)).replace(/,00$/, '')} ${j.unit || 'copë'} × ${money(j.price)}` : ''],
     ['Makineria', j.machine],
     ['Adresa', j.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}" target="_blank" rel="noopener">${esc(j.address)}</a>` : '', true],
     ['Përshkrimi', j.description],
@@ -514,7 +552,7 @@ function viewJob(id) {
 
 /* ═══════════════ Pamja: Pagesat ═══════════════ */
 function paymentSort(a, b) {
-  const ap = isIncome(a) && a.status !== 'paid', bp = isIncome(b) && b.status !== 'paid';
+  const ap = dueOf(a) > 0, bp = dueOf(b) > 0;
   if (ap !== bp) return ap ? -1 : 1;
   if (ap) return (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
   return ((b.paidDate || b.date || '')).localeCompare(a.paidDate || a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
@@ -525,15 +563,15 @@ function viewPayments(q) {
   const t = todayISO();
   const month = t.slice(0, 7);
   const income = S.payments.filter(isIncome);
-  const pending = income.filter((p) => p.status !== 'paid');
-  const collected = income.filter((p) => p.status === 'paid' && (p.paidDate || p.date || '').startsWith(month));
+  const pending = income.filter((p) => dueOf(p) > 0);
+  const collected = collectedIn(month);
   const expenses = S.payments.filter((p) => !isIncome(p) && (p.date || '').startsWith(month));
 
   const listFn = (term) => {
     term = (term || '').toLowerCase().trim();
     let rows = S.payments.filter((p) =>
-      f === 'pending' ? isIncome(p) && p.status !== 'paid'
-        : f === 'paid' ? isIncome(p) && p.status === 'paid'
+      f === 'pending' ? dueOf(p) > 0
+        : f === 'paid' ? isIncome(p) && paidOf(p) > 0
           : f === 'expense' ? !isIncome(p) : true);
     rows = rows.filter((p) => match(term, p.description, cName(p.customerId), p.notes, fmtNum(p.amount)));
     rows.sort(paymentSort);
@@ -544,11 +582,11 @@ function viewPayments(q) {
   currentList = listFn;
 
   const body = `<div class="tiles three" style="margin:0 0 14px">
-      <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur</div><div class="tile-value" style="color:var(--warn)">${money(sum(pending, 'amount'))}</div></a>
-      <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar (muaji)</div><div class="tile-value" style="color:var(--ok)">${money(sum(collected, 'amount'))}</div></a>
+      <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur</div><div class="tile-value" style="color:var(--warn)">${money(sum(pending, dueOf))}</div></a>
+      <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar (muaji)</div><div class="tile-value" style="color:var(--ok)">${money(collected.total)}</div></a>
       <a class="tile" href="#/payments?f=expense"><div class="tile-label">Shpenzime (muaji)</div><div class="tile-value" style="color:var(--bad)">${money(sum(expenses, 'amount'))}</div></a>
     </div>`
-    + chips('payments', f, [['all', 'Të gjitha'], ['pending', 'Pa paguar'], ['paid', 'Paguar'], ['expense', 'Shpenzime']])
+    + chips('payments', f, [['all', 'Të gjitha'], ['pending', 'Pa paguar'], ['paid', 'Arkëtuar'], ['expense', 'Shpenzime']])
     + (S.payments.length ? searchBox('Kërko përshkrim, klient, shumë…') : '') + `<div id="list">${listFn('')}</div>`;
   return { title: 'Pagesat', tab: 'payments', fab: 'new-payment', body };
 }
@@ -602,6 +640,15 @@ function viewQuote(id) {
       <div><span>TVSH ${fmtNum(q.vat).replace(/,00$/, '')}%</span><span>${money(T.vat)}</span></div>
       <div class="grand"><span>Totali</span><span>${money(T.total)}</span></div>
     </div></div></div>`;
+
+  const P = quotePay(q);
+  body += `<div class="section"><div class="section-head"><h2>Pagesa</h2><button class="link" data-action="quote-payment" data-id="${id}">${icon('plus')} ${P.list.some((p) => dueOf(p) > 0) ? 'Regjistro arkëtim' : 'Shto pagesë'}</button></div>
+    ${P.list.length ? `<div class="card"><div class="money-grid">
+      <div><span>Totali</span><b>${money(P.total)}</b></div>
+      <div><span>Arkëtuar</span><b style="color:var(--ok)">${money(P.paid)}</b></div>
+      <div><span>Mbetur</span><b style="color:${P.due > 0 ? 'var(--warn)' : 'inherit'}">${money(P.due)}</b></div>
+    </div></div><div class="list" style="margin-top:8px">${P.list.sort(paymentSort).map(paymentRow).join('')}</div>`
+    : `<div class="list"><div class="empty-line">Asnjë pagesë. Kur klienti paguan (edhe gjysmën), shtyp "Shto pagesë".</div></div>`}</div>`;
 
   const info = [['Shënime', q.notes], ['Kushtet', q.terms]].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:8px">${info.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>`;
@@ -870,7 +917,7 @@ async function deleteCustomer(id) {
 
 /* ═══════════════ Punët: forma & veprime ═══════════════ */
 function jobForm(j, preset = {}) {
-  const vals = j ? { ...j, customerId: j.customerId ?? '' } : { status: 'planned', date: todayISO(), ...preset };
+  const vals = j ? { ...j, customerId: j.customerId ?? '', qty: jobQty(j), unit: j.unit || 'copë' } : { status: 'planned', date: todayISO(), qty: 1, unit: 'copë', ...preset };
   openForm({
     title: j ? 'Ndrysho punën' : 'Punë e re',
     values: vals,
@@ -879,14 +926,21 @@ function jobForm(j, preset = {}) {
       { name: 'customerId', label: 'Klienti', type: 'select', options: customerOptions() },
       { name: 'date', label: 'Data', type: 'date', row: true },
       { name: 'status', label: 'Statusi', type: 'select', options: Object.entries(JOB_STATUS).map(([k, s]) => [k, s.label]) },
-      { name: 'price', label: `Çmimi i rënë dakord (${S.settings.currency})`, type: 'number', placeholder: '0,00' },
+      { name: 'qty', label: 'Sasia', type: 'number', placeholder: '1', row: true },
+      { name: 'unit', label: 'Njësia', placeholder: 'copë, orë, m…' },
+      { name: 'price', label: `Çmimi për njësi (${S.settings.currency})`, type: 'number', placeholder: '0,00', hint: ' ' },
       { name: 'machine', label: 'Makineria / pajisja', placeholder: 'p.sh. Siemens S7-1200, inverter GD20' },
       { name: 'address', label: 'Adresa e punës' },
       { name: 'description', label: 'Përshkrimi', type: 'textarea', placeholder: 'Çfarë duhet bërë' },
       { name: 'notes', label: 'Shënime', type: 'textarea', placeholder: 'Pjesë të përdorura, vërejtje…' },
     ],
+    onChange: (form) => {
+      const q = num(form.elements.qty.value) || 1, pr = num(form.elements.price.value);
+      const h = form.querySelector('[data-field="price"] .hint');
+      if (h) h.innerHTML = pr ? `Totali: <b>${money(r2(q * pr))}</b>` : '&nbsp;';
+    },
     onSave: async (v) => {
-      const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price });
+      const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price, qty: v.qty === '' || !(v.qty > 0) ? 1 : v.qty });
       if (!j && preset.quoteId) obj.quoteId = preset.quoteId;
       const saved = await save('jobs', obj);
       toast(j ? 'Puna u ruajt' : 'Puna u shtua');
@@ -901,7 +955,7 @@ async function setJobStatus(id, status) {
   j.status = status;
   await save('jobs', j);
   render();
-  const remaining = num(j.price) - jobBilled(id);
+  const remaining = jobTotal(j) - jobBilled(id);
   if (status === 'done' && remaining > 0) {
     toast(`Puna u mbyll. Mbeten ${money(remaining)} pa faturuar.`, 'Shto pagesë', () => paymentForm(null, { jobId: id }));
   } else {
@@ -926,7 +980,7 @@ function jobOptions(customerId) {
 function paymentForm(p, preset = {}) {
   let vals;
   if (p) {
-    vals = { ...p, customerId: p.customerId ?? '', jobId: p.jobId ?? '' };
+    vals = { ...p, customerId: p.customerId ?? '', jobId: p.jobId ?? '', status: isIncome(p) ? payState(p) : 'paid', paidAmount: paidOf(p) };
   } else {
     vals = { type: 'income', status: 'pending', date: todayISO(), dueDate: addDays(todayISO(), 15), method: 'cash', ...preset };
     if (preset.jobId) {
@@ -934,7 +988,7 @@ function paymentForm(p, preset = {}) {
       if (j) {
         vals.customerId = j.customerId ?? '';
         vals.description = j.title;
-        const rem = num(j.price) - jobBilled(j.id);
+        const rem = jobTotal(j) - jobBilled(j.id);
         if (rem > 0) vals.amount = Math.round(rem * 100) / 100;
       }
     }
@@ -949,16 +1003,24 @@ function paymentForm(p, preset = {}) {
       { name: 'description', label: 'Përshkrimi', placeholder: 'p.sh. Riparim inverteri / Blerje sensorësh' },
       { name: 'customerId', label: 'Klienti', type: 'select', options: customerOptions() },
       { name: 'jobId', label: 'Puna', type: 'select', options: jobOptions(startCustomer) },
-      { name: 'status', label: 'Statusi', type: 'select', options: [['pending', 'Pa paguar'], ['paid', 'Paguar']], row: true },
+      { name: 'status', label: 'Statusi', type: 'select', options: [['pending', 'Pa paguar'], ['partial', 'Paguar pjesërisht'], ['paid', 'Paguar plotësisht']], row: true },
       { name: 'method', label: 'Mënyra', type: 'select', options: [['cash', 'Cash'], ['bank', 'Bankë'], ['other', 'Tjetër']] },
+      { name: 'paidAmount', label: `Shuma e arkëtuar deri tani (${S.settings.currency})`, type: 'number', placeholder: '0,00', hint: ' ' },
       { name: 'date', label: 'Data', type: 'date', row: true },
       { name: 'dueDate', label: 'Afati i pagesës', type: 'date' },
       { name: 'notes', label: 'Shënime', type: 'textarea', rows: 2 },
     ],
     onChange: (form) => {
       const income = form.elements.type.value === 'income';
+      const st = form.elements.status.value;
       setVisible(form, 'status', income);
-      setVisible(form, 'dueDate', income && form.elements.status.value === 'pending');
+      setVisible(form, 'paidAmount', income && st === 'partial');
+      setVisible(form, 'dueDate', income && st !== 'paid');
+      const h = form.querySelector('[data-field="paidAmount"] .hint');
+      if (h) {
+        const rest = r2(num(form.elements.amount.value) - num(form.elements.paidAmount.value));
+        h.innerHTML = num(form.elements.paidAmount.value) > 0 ? `Mbetet për t'u paguar: <b>${money(Math.max(0, rest))}</b>` : '&nbsp;';
+      }
       // Lista e punëve ndjek klientin e zgjedhur
       const cid = form.elements.customerId.value ? Number(form.elements.customerId.value) : null;
       const sel = form.elements.jobId;
@@ -978,9 +1040,26 @@ function paymentForm(p, preset = {}) {
         customerId: v.customerId ? Number(v.customerId) : null,
         jobId: v.jobId ? Number(v.jobId) : null,
       });
-      if (obj.type === 'expense') { obj.status = 'paid'; obj.dueDate = ''; }
-      if (obj.status === 'paid') { obj.dueDate = obj.type === 'expense' ? '' : obj.dueDate; if (!obj.paidDate) obj.paidDate = obj.date || todayISO(); }
-      else obj.paidDate = '';
+      if (!p && preset.quoteId) obj.quoteId = preset.quoteId;
+      const paidAmount = num(obj.paidAmount);
+      delete obj.paidAmount;
+      if (obj.type === 'expense') {
+        obj.status = 'paid'; obj.dueDate = ''; obj.paid = [];
+      } else {
+        const amount = num(obj.amount);
+        let target = obj.status === 'paid' ? amount : obj.status === 'partial' ? paidAmount : 0;
+        if (obj.status === 'partial' && !(target > 0 && target < amount)) {
+          toast(target >= amount ? 'Shuma e arkëtuar është sa e gjithë pagesa — zgjidh "Paguar plotësisht"' : 'Shkruaj sa ka paguar klienti');
+          return false;
+        }
+        const list = p ? payList(p).map((x) => ({ ...x })) : [];
+        const cur = r2(sum(list, 'amount'));
+        const when = p ? todayISO() : (obj.date || todayISO());
+        target = r2(target);
+        if (target > cur) list.push({ date: when, amount: r2(target - cur) });
+        obj.paid = target === cur ? list : target > cur ? list : (target > 0 ? [{ date: when, amount: target }] : []);
+        syncPay(obj);
+      }
       await save('payments', obj);
       toast(p ? 'Pagesa u ruajt' : 'Pagesa u shtua');
       return render;
@@ -994,19 +1073,23 @@ function openPayment(id) {
   const income = isIncome(p);
   const c = getC(p.customerId);
   const j = p.jobId ? getJ(p.jobId) : null;
-  const status = !income ? badge('Shpenzim', 'neutral') : p.status === 'paid' ? badge('Paguar', 'ok') : isOverdue(p) ? badge('Me vonesë', 'bad') : badge('Pa paguar', 'warn');
+  const status = payBadge(p);
+  const st = payState(p);
   const methods = { cash: 'Cash', bank: 'Bankë', other: 'Tjetër' };
   const rows = [
     ['Klienti', c?.name], ['Puna', j?.title], ['Data', p.date ? fmtDate(p.date, true) : ''],
-    ['Afati', income && p.status !== 'paid' && p.dueDate ? fmtDate(p.dueDate, true) : ''],
-    ['Paguar më', income && p.status === 'paid' && p.paidDate ? fmtDate(p.paidDate, true) : ''],
+    ['Arkëtuar', income && paidOf(p) > 0 ? money(paidOf(p)) : ''],
+    ['Mbetur', income && st === 'partial' ? money(dueOf(p)) : ''],
+    ['Afati', income && st !== 'paid' && p.dueDate ? fmtDate(p.dueDate, true) : ''],
+    ['Arkëtimet', income && payList(p).length ? payList(p).map((x) => `${x.date ? fmtDate(x.date, true) : '—'}: ${money(x.amount)}`).join('\n') : ''],
     ['Mënyra', methods[p.method]], ['Shënime', p.notes],
   ].filter(([, v]) => v);
-  const head = `<b>${esc(p.description || (income ? 'Pagesë' : 'Shpenzim'))}</b><span class="amount ${!income ? 'neg' : p.status === 'paid' ? 'pos' : 'warn'}">${income ? '' : '−'}${money(p.amount)}</span><div style="margin-top:6px">${status}</div>`;
+  const head = `<b>${esc(p.description || (income ? 'Pagesë' : 'Shpenzim'))}</b><span class="amount ${!income ? 'neg' : st === 'paid' ? 'pos' : 'warn'}">${income ? '' : '−'}${money(p.amount)}</span><div style="margin-top:6px">${status}</div>`;
   const body = rows.length ? `<div class="info" style="padding:0">${rows.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>` : '';
   const items = [];
-  if (income && p.status !== 'paid') items.push({ icon: 'check', label: 'Shëno si të paguar sot', run: () => markPaid(id) });
-  if (income && p.status === 'paid') items.push({ icon: 'close', label: 'Kthe në pa paguar', run: () => markUnpaid(id) });
+  if (income && st !== 'paid') items.push({ icon: 'wallet', label: 'Regjistro arkëtim (i pjesshëm)', run: () => receiveForm(id) });
+  if (income && st !== 'paid') items.push({ icon: 'check', label: st === 'partial' ? `Paguar plotësisht sot (+${money(dueOf(p))})` : 'Shëno si të paguar sot', run: () => markPaid(id) });
+  if (income && paidOf(p) > 0) items.push({ icon: 'close', label: 'Fshi arkëtimet (kthe në pa paguar)', run: () => markUnpaid(id) });
   items.push({ icon: 'edit', label: 'Ndrysho', run: () => paymentForm(getP(id)) });
   if (c) items.push({ icon: 'people', label: 'Hap klientin', run: () => { location.hash = `#/customer/${c.id}`; } });
   if (j) items.push({ icon: 'briefcase', label: 'Hap punën', run: () => { location.hash = `#/job/${j.id}`; } });
@@ -1017,17 +1100,45 @@ function openPayment(id) {
 async function markPaid(id) {
   const p = getP(id);
   if (!p) return;
-  p.status = 'paid';
-  p.paidDate = todayISO();
+  const due = dueOf(p);
+  syncPay(p);
+  if (due > 0) p.paid.push({ date: todayISO(), amount: due });
+  syncPay(p);
   await save('payments', p);
   render();
-  toast(`${money(p.amount)} u shënua e paguar`);
+  toast(`${money(due)} u arkëtuan — pagesa u mbyll`);
+}
+/* Regjistron një arkëtim të pjesshëm (p.sh. klienti pagoi gjysmën) */
+function receiveForm(id) {
+  const p = getP(id);
+  if (!p) return;
+  const due = dueOf(p);
+  openForm({
+    title: 'Arkëtim',
+    saveLabel: 'Regjistro',
+    values: { amount: due, date: todayISO() },
+    fields: [
+      { name: 'amount', label: `Sa pagoi klienti (${S.settings.currency})`, type: 'number', required: true, hint: `Mbetur për t'u paguar: ${money(due)} nga ${money(p.amount)}` },
+      { name: 'date', label: 'Data e arkëtimit', type: 'date' },
+    ],
+    onSave: async (v) => {
+      const a = r2(num(v.amount));
+      if (!(a > 0)) { toast('Shkruaj shumën'); return false; }
+      if (a > due) { toast(`Shuma është më e madhe se mbetja (${money(due)})`); return false; }
+      syncPay(p);
+      p.paid.push({ date: v.date || todayISO(), amount: a });
+      syncPay(p);
+      await save('payments', p);
+      toast(dueOf(p) > 0 ? `U arkëtuan ${money(a)} · mbeten ${money(dueOf(p))}` : `U arkëtuan ${money(a)} — pagesa u mbyll`);
+      return render;
+    },
+  });
 }
 async function markUnpaid(id) {
   const p = getP(id);
   if (!p) return;
-  p.status = 'pending';
-  p.paidDate = '';
+  p.paid = [];
+  syncPay(p);
   await save('payments', p);
   render();
   toast('U kthye në pa paguar');
@@ -1168,6 +1279,8 @@ async function quoteToJob(id) {
     date: todayISO(),
     status: 'planned',
     price: Math.round(T.total * 100) / 100,
+    qty: 1,
+    unit: 'shërbim',
     description: (q.items || []).map((i) => `• ${i.desc} (${fmtNum(i.qty).replace(/,00$/, '')} ${i.unit})`).join('\n'),
     quoteId: q.id,
   });
@@ -1199,6 +1312,22 @@ async function deleteQuote(id) {
   await removeRecords([{ store: 'quotes', obj: q }], 'Oferta u fshi', '#/quotes');
 }
 
+/* Pagesat e lidhura me ofertën (direkt ose përmes punës së krijuar nga oferta) */
+function quotePay(q) {
+  const list = S.payments.filter((p) => isIncome(p) && (p.quoteId === q.id || (q.jobId && p.jobId === q.jobId)));
+  const total = quoteTotals(q).total;
+  const paid = r2(sum(list, paidOf));
+  const billed = r2(sum(list, 'amount'));
+  return { list, total, paid, billed, due: list.length ? Math.max(0, r2(total - paid)) : 0 };
+}
+function quotePaymentForm(id) {
+  const q = getQ(id);
+  if (!q) return;
+  const P = quotePay(q);
+  const open = P.list.find((p) => dueOf(p) > 0);
+  if (open) return receiveForm(open.id); // ka tashmë një detyrim → regjistro arkëtim mbi të
+  paymentForm(null, { customerId: q.customerId ?? '', jobId: q.jobId || '', quoteId: q.id, description: `Oferta ${q.number}${q.title ? ' – ' + q.title : ''}`, amount: Math.max(0, r2(P.total - P.billed)) || P.total });
+}
 function quoteFileName(q) {
   const c = cName(q.customerId).replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '');
   return `Oferta_${q.number}${c ? '_' + c : ''}.pdf`;
@@ -1349,14 +1478,14 @@ function digestFor(day) {
   const active = S.jobs.filter(isActiveJob);
   const today = active.filter((j) => j.date === day);
   const late = active.filter((j) => j.date && j.date < day);
-  const unpaid = S.payments.filter((p) => isIncome(p) && p.status !== 'paid' && p.dueDate);
+  const unpaid = S.payments.filter((p) => dueOf(p) > 0 && p.dueDate);
   const dueToday = unpaid.filter((p) => p.dueDate === day);
   const overdue = unpaid.filter((p) => p.dueDate < day);
   const lines = [];
   if (today.length) lines.push(`Sot: ${pl(today.length, 'punë', 'punë')} – ${today.slice(0, 3).map((j) => j.title).join(', ')}${today.length > 3 ? '…' : ''}`);
   if (late.length) lines.push(`Pa mbyllur: ${pl(late.length, 'punë', 'punë')} me datë të kaluar`);
-  if (dueToday.length) lines.push(`Skadon sot: ${pl(dueToday.length, 'pagesë', 'pagesa')} · ${money(sum(dueToday, 'amount'))}`);
-  if (overdue.length) lines.push(`Me vonesë: ${pl(overdue.length, 'pagesë', 'pagesa')} · ${money(sum(overdue, 'amount'))}`);
+  if (dueToday.length) lines.push(`Skadon sot: ${pl(dueToday.length, 'pagesë', 'pagesa')} · ${money(sum(dueToday, dueOf))}`);
+  if (overdue.length) lines.push(`Me vonesë: ${pl(overdue.length, 'pagesë', 'pagesa')} · ${money(sum(overdue, dueOf))}`);
   if (!lines.length) return null;
   const title = dueToday.length || overdue.length ? 'Atlas · Afate pagesash dhe punë' : 'Atlas · Punët e tua';
   return { title, body: lines.join('\n') };
@@ -1532,6 +1661,7 @@ const ACTIONS = {
   'quote-duplicate': (el) => duplicateQuote(+el.dataset.id),
   'quote-share': (el) => shareQuote(+el.dataset.id),
   'quote-whatsapp': (el) => whatsappQuote(+el.dataset.id),
+  'quote-payment': (el) => quotePaymentForm(+el.dataset.id),
   'quote-download': (el) => downloadQuote(+el.dataset.id),
   'edit-company': () => companyForm(),
   'edit-quote-settings': () => quoteSettingsForm(),
@@ -1599,6 +1729,12 @@ async function boot() {
   window.addEventListener('popstate', onPopState);
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
+  const showFocused = () => {
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+  window.addEventListener('resize', () => setTimeout(showFocused, 60));
+  document.addEventListener('focusin', () => setTimeout(showFocused, 350));
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (parseHash().parts[0] === 'settings') render(); });
   if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/home');
   navDepth = 1;
