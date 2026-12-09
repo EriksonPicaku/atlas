@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -25,6 +25,11 @@ const DEFAULT_SETTINGS = {
   quoteTerms: 'Oferta është e vlefshme 30 ditë nga data e lëshimit.\nPagesa kryhet brenda 15 ditëve nga përfundimi i punës.',
   lastBackup: null,
   waApp: '',
+  baseGeo: null,
+  navApp: 'google',
+  dayCheck: true,
+  dayCheckHour: '19:00',
+  dayClosed: '',
   autoBackup: true,
   autoBackupLast: 0,
   proformaPrefix: 'PF',
@@ -238,10 +243,10 @@ function customerBalance(id) {
   return r2(sum(S.payments.filter((p) => p.customerId === id), dueOf));
 }
 function jobPaid(id) {
-  return r2(sum(S.payments.filter((p) => p.jobId === id), paidOf));
+  return r2(sum(S.payments.filter((p) => p.jobId === id), paidOf) + creditUsedForJob(id));
 }
 function jobBilled(id) {
-  return sum(S.payments.filter((p) => p.jobId === id && isIncome(p)), 'amount');
+  return r2(sum(S.payments.filter((p) => p.jobId === id && isIncome(p)), 'amount') + creditUsedForJob(id));
 }
 function quoteTotals(q) {
   const sub = sum(q.items || [], (i) => num(i.qty) * num(i.price));
@@ -312,6 +317,7 @@ function render() {
     case 'services': v = viewServices(); break;
     case 'agenda': v = viewAgenda(q); break;
     case 'search': v = viewSearch(); break;
+    case 'daycheck': v = viewDayCheck(); break;
     default: location.replace('#/home'); return;
   }
   const app = $('#app');
@@ -375,6 +381,10 @@ function viewHome() {
       ${s.companyName ? '' : `<button class="btn sm" data-action="go" data-to="#/settings">${icon('gear')} Cilësimet</button>`}</div></div></div>`;
   }
 
+  const nowHM = new Date().toTimeString().slice(0, 5);
+  if (s.dayCheck !== false && nowHM >= (s.dayCheckHour || '19:00') && s.dayClosed !== todayISO() && hasData) {
+    body += `<a class="notice info" href="#/daycheck">${icon('check')}<div class="grow"><b>Kontrolli i ditës</b><div class="muted">Mbyll punët dhe shëno arkëtimet e sotme — 2 minuta</div></div></a>`;
+  }
   body += `<div class="tiles">
     <a class="tile" href="#/payments?f=pending"><div class="tile-label">Për t'u mbledhur</div><div class="tile-value">${money(sum(pending, dueOf))}</div><div class="tile-sub">${pl(pending.length, 'pagesë', 'pagesa')}${overdue.length ? ` · <span style="color:var(--bad)">${overdue.length} me vonesë</span>` : ''}</div></a>
     <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar këtë muaj</div><div class="tile-value">${money(collected.total)}</div><div class="tile-sub">${pl(collected.count, 'arkëtim', 'arkëtime')}</div></a>
@@ -393,6 +403,8 @@ function viewHome() {
     body += section('Pagesa me vonesë', `<div class="list">${overdue.slice(0, 5).map(paymentRow).join('')}</div>`, overdue.length > 5 ? ['Të gjitha', '#/payments?f=pending'] : null);
   }
   const svcSoon = allServices().filter((x) => daysBetween(todayISO(), x.m.svcNext) <= 14);
+  const lowCr = S.customers.filter(creditLow);
+  if (lowCr.length) body += section('Kredi e ulët', `<div class="list">${lowCr.map((c) => `<a class="row" href="#/customer/${c.id}"><div class="avatar sm">${esc(initials(c.name))}</div><div class="row-main"><div class="row-title">${esc(c.name)}</div><div class="row-sub">Kredia e parapaguar po mbaron</div></div><div class="row-end"><span class="amount neg">${money(creditBalance(c))}</span></div></a>`).join('')}</div>`);
   if (svcSoon.length) body += section('Servise periodike', `<div class="list">${svcSoon.slice(0, 4).map(svcRow).join('')}</div>`, ['Të gjitha', '#/services']);
   body += section('Punët në vijim',
     upcoming.length ? `<div class="list">${upcoming.map(jobRow).join('')}</div>` : `<div class="list"><div class="empty-line">Nuk ka punë aktive</div></div>`,
@@ -498,7 +510,8 @@ function viewCustomer(id) {
     contacts.push(`<a href="https://wa.me/${waNumber(c.phone)}" data-action="wa-chat" data-id="${c.id}" target="_blank" rel="noopener">${icon('chat')}WhatsApp</a>`);
   }
   if (c.email) contacts.push(`<a href="mailto:${esc(c.email)}">${icon('mail')}Email</a>`);
-  if (c.address) contacts.push(`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">${icon('pin')}Harta</a>`);
+  if (locsOf(c)[0] && navUrl(locsOf(c)[0])) contacts.push(navLink(locsOf(c)[0]));
+  else if (c.address) contacts.push(`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">${icon('pin')}Harta</a>`);
 
   let body = `<div class="card hero"><div class="avatar lg">${esc(initials(c.name))}</div><h2>${esc(c.name)}</h2>
     ${c.contact ? `<p>${esc(c.contact)}</p>` : ''}${contacts.length ? `<div class="contact-row">${contacts.join('')}</div>` : ''}</div>`;
@@ -514,6 +527,14 @@ function viewCustomer(id) {
   ].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:8px">${info.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>`;
 
+  if (c.creditOn) body += creditCard(c);
+  const locs = locsOf(c);
+  const base = S.settings.baseGeo;
+  body += `<div class="section"><div class="section-head"><h2>Lokacionet</h2><button class="link" data-action="loc-new" data-id="${id}">${icon('plus')} Shto</button></div>
+    ${locs.length ? `<div class="list">${locs.map((l, i) => `<div class="row" data-action="loc-open" data-id="${id}" data-loc="${l.id}"><div class="avatar sm">${icon('pin')}</div><div class="row-main"><div class="row-title">${esc(l.name)}${i === 0 ? ' <span class="muted" style="font-weight:400">· kryesor</span>' : ''}</div>
+      <div class="row-sub">${hasGeo(l) ? esc(fmtGeo(l)) + (hasGeo(base) ? ` · ~${roundTripKm(base, l)} km vajtje-ardhje` : '') : 'Link Google Maps'}</div></div>
+      <div class="row-end">${navUrl(l) ? `<a class="btn sm" href="${esc(navUrl(l))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Navigo</a>` : ''}</div></div>`).join('')}</div>`
+      : '<div class="list"><div class="empty-line">Shto lokacionin e saktë: "Ku jam" kur je te klienti, ose ngjit linkun nga WhatsApp / Google Maps</div></div>'}</div>`;
   const machines = machinesOf(c);
   body += `<div class="section"><div class="section-head"><h2>Makineritë</h2><button class="link" data-action="new-machine" data-id="${id}">${icon('plus')} Shto</button></div>
     ${machines.length ? `<div class="list">${machines.map((m) => machineRow(c, m)).join('')}</div>` : '<div class="list"><div class="empty-line">Shto makineritë e klientit për historikun dhe servisin periodik</div></div>'}</div>`;
@@ -575,6 +596,8 @@ function viewJob(id) {
   ].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:16px">${info.map(([k, v, raw]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${raw ? v : esc(v)}</div></div>`).join('')}</div>`;
 
+  const jl = jobLoc(j);
+  if (jl && navUrl(jl)) body += `<div class="btn-row" style="margin-top:12px"><a class="btn primary" href="${esc(navUrl(jl))}" target="_blank" rel="noopener">${icon('pin')} Navigo te ${esc(jl.name)}</a></div>`;
   body += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="job-report" data-id="${id}">${icon('doc')} Raport ndërhyrjeje</button>
     <button class="btn" data-action="proforma" data-kind="job" data-id="${id}">${icon('wallet')} Proformë${j.proformaNo ? ' ' + esc(j.proformaNo) : ''}</button></div>`;
   const remaining = Math.max(0, price - paid);
@@ -735,6 +758,11 @@ function viewSettings() {
       <div class="info-row"><div class="k">Artikuj</div><div class="v">${(s.catalog || []).length ? pl(s.catalog.length, 'artikull', 'artikuj') + ' me çmime' : '<span class="muted">Bosh — shto artikujt që shet shpesh</span>'}</div></div>
     </div><div class="btn-row"><button class="btn" data-action="go" data-to="#/catalog">${icon('list')} Hap katalogun</button></div>`);
 
+  body += section('Lokacioni dhe navigimi', `<div class="card info">
+      <div class="info-row"><div class="k">Baza ime</div><div class="v">${hasGeo(s.baseGeo) ? esc(fmtGeo(s.baseGeo)) : '<span class="muted">Pa vendosur — km nuk llogariten</span>'}</div></div>
+      <div class="info-row"><div class="k">Navigo me</div><div class="v">${s.navApp === 'waze' ? 'Waze' : 'Google Maps'}</div></div>
+    </div><div class="btn-row"><button class="btn" data-action="edit-loc-settings">${icon('pin')} Ndrysho</button></div>`);
+
   body += section('Siguria', `<div class="card info">
       <div class="info-row"><div class="k">PIN</div><div class="v">${s.pinHash ? '<span style="color:var(--ok)">Aktiv</span> — kyçet pas 1 minute jashtë app-it' : '<span class="muted">Joaktiv</span>'}</div></div>
       ${s.pinHash && NATIVE ? `<div class="info-row"><div class="k">Gjurmë gishti</div><div class="v">${s.pinBio ? '<span style="color:var(--ok)">Aktive</span>' : '<span class="muted">Joaktive</span>'}</div></div>` : ''}
@@ -751,7 +779,8 @@ function viewSettings() {
 
   body += section('Njoftimet', `<div class="card info">
       <div class="info-row"><div class="k">Përmbledhja ditore</div><div class="v">${s.notifEnabled ? 'Aktive, çdo ditë në orën <b>' + esc(s.notifHour) + '</b>' : '<span class="muted">Joaktive</span>'}</div></div>
-      <div class="info-row"><div class="k">Përmban</div><div class="v">Punët e sotme, punët e pambyllura, pagesat që skadojnë sot dhe pagesat me vonesë</div></div>
+      <div class="info-row"><div class="k">Përmban</div><div class="v">Punët e sotme, punët e pambyllura, pagesat, servisi 3 ditë para, kredia e ulët</div></div>
+      <div class="info-row"><div class="k">Kontrolli i ditës</div><div class="v">${s.dayCheck === false ? '<span class="muted">Joaktiv</span>' : 'Çdo ditë në orën <b>' + esc(s.dayCheckHour || '19:00') + '</b>'}</div></div>
     </div><div class="btn-row"><button class="btn" data-action="edit-notif">${icon('edit')} Ndrysho</button>
       ${NATIVE ? '<button class="btn" data-action="notif-test">Provo tani</button>' : ''}</div>
       ${NATIVE ? '' : '<div class="muted" style="margin-top:6px">Njoftimet punojnë vetëm në aplikacionin APK.</div>'}`);
@@ -826,6 +855,10 @@ function fieldHtml(f, v) {
   let input;
   if (f.type === 'select') {
     input = `<select id="${id}" name="${f.name}">${f.options.map(([k, l]) => `<option value="${esc(k)}"${String(val) === String(k) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  } else if (f.type === 'geo') {
+    input = `<div class="geo-in"><input id="${id}" name="${f.name}" type="text" value="${esc(val)}" placeholder="Ngjit linkun, koordinatat ose Plus Code" autocomplete="off">
+      <button type="button" class="btn sm" data-action="geo-gps" data-in-sheet data-for="${id}">${icon('pin')} Ku jam</button></div>`;
+    return `<div class="field" data-field="${f.name}"><label for="${id}">${esc(f.label)}</label>${input}<div class="hint">${esc(f.hint || '"Ku jam" ruan pikën GPS kur je te klienti. Ose ngjit linkun nga Google Maps / WhatsApp.')}</div></div>`;
   } else if (f.type === 'textarea') {
     input = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${esc(val)}</textarea>`;
   } else {
@@ -950,18 +983,33 @@ function toast(msg, actionLabel, onAction) {
 function customerForm(c) {
   openForm({
     title: c ? 'Ndrysho klientin' : 'Klient i ri',
-    values: c || {},
+    values: c ? { ...c, geo: locsOf(c)[0] ? (fmtGeo(locsOf(c)[0]) || locsOf(c)[0].url) : '', creditOn: c.creditOn ? '1' : '0', creditMin: num(c.creditMin) || '' } : { creditOn: '0' },
     fields: [
       { name: 'name', label: 'Emri / Kompania', required: true, placeholder: 'p.sh. Fabrika Elbasan' },
       { name: 'contact', label: 'Personi i kontaktit', placeholder: 'p.sh. Arben Hoxha' },
       { name: 'phone', label: 'Telefoni', type: 'tel', placeholder: '069 123 4567', row: true },
       { name: 'email', label: 'Email', type: 'email' },
-      { name: 'address', label: 'Adresa', placeholder: 'Qyteti, rruga' },
+      { name: 'address', label: 'Adresa (del te PDF-të)', placeholder: 'Qyteti, rruga' },
+      { name: 'geo', label: 'Lokacioni kryesor (për navigim dhe km)', type: 'geo' },
       { name: 'nipt', label: 'NIPT' },
+      { name: 'creditOn', label: 'Kredi e parapaguar', type: 'select', options: [['0', 'Jo'], ['1', 'Po — paguan përpara, zbres shërbimet']], row: true },
+      { name: 'creditMin', label: `Paralajmëro kur bie nën (${S.settings.currency})`, type: 'number', placeholder: '0' },
       { name: 'notes', label: 'Shënime', type: 'textarea' },
     ],
+    onChange: (form) => setVisible(form, 'creditMin', form.elements.creditOn.value === '1'),
     onSave: async (v) => {
+      const g = await parseGeo(v.geo);
+      if (g === undefined) { toast('Lokacioni nuk u kuptua. Ngjit linkun, koordinatat ose Plus Code.'); return false; }
+      delete v.geo;
+      v.creditOn = v.creditOn === '1';
+      v.creditMin = num(v.creditMin);
       const obj = Object.assign(c ? { ...c } : {}, v);
+      obj.locations = locsOf(obj).slice();
+      if (g) {
+        const main = obj.locations[0];
+        const loc = { id: main?.id || uid(), name: main?.name || 'Kryesor', lat: g.lat, lng: g.lng, url: g.url || '' };
+        if (main) obj.locations[0] = loc; else obj.locations.push(loc);
+      } else if (obj.locations.length) obj.locations.shift();
       const saved = await save('customers', obj);
       toast(c ? 'Klienti u ruajt' : 'Klienti u shtua');
       return () => { if (c) render(); else location.hash = `#/customer/${saved.id}`; };
@@ -1002,6 +1050,7 @@ function jobForm(j, preset = {}) {
       { name: 'price', label: `Çmimi për njësi (${S.settings.currency})`, type: 'number', placeholder: '0,00' },
       { name: 'hours', label: 'Orë pune', type: 'number', placeholder: '0', row: true },
       { name: 'km', label: 'Kilometra', type: 'number', placeholder: '0', hint: ' ' },
+      { name: 'locId', label: 'Lokacioni i punës', type: 'select', options: [['', '—']] },
       { name: 'machine', label: 'Makineria / pajisja', placeholder: 'p.sh. Biesse Akron 1400', list: true, hint: 'Ruhet te makineritë e klientit, me historikun e ndërhyrjeve' },
       { name: 'address', label: 'Adresa e punës' },
       { name: 'description', label: 'Problemi / çfarë kërkoi klienti', type: 'textarea', placeholder: 'p.sh. Inverteri jep alarm OC1' },
@@ -1013,10 +1062,21 @@ function jobForm(j, preset = {}) {
       const e = form.elements;
       const dl = form.querySelector('#f_machine_dl');
       const cid = e.customerId.value ? Number(e.customerId.value) : null;
+      const cust = getC(cid);
       if (dl && dl.dataset.cid !== String(cid)) {
-        dl.innerHTML = machinesOf(getC(cid)).map((m) => `<option value="${esc(m.name)}">`).join('');
+        dl.innerHTML = machinesOf(cust).map((m) => `<option value="${esc(m.name)}">`).join('');
         dl.dataset.cid = String(cid);
+        const keep = e.locId.value || (j && j.locId) || '';
+        e.locId.innerHTML = locsOf(cust).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+        if (locsOf(cust).some((l) => l.id === keep)) e.locId.value = keep;
       }
+      setVisible(form, 'locId', locsOf(cust).length > 1);
+      // Km vajtje-ardhje nga baza jote deri te klienti (vetëm nëse s'i ke shkruar vetë)
+      const mach = machinesOf(cust).find((m) => normName(m.name) === normName(e.machine.value));
+      if (mach && mach.locId && e.locId.dataset.mach !== mach.id && findLoc(cust, mach.locId)) { e.locId.value = mach.locId; e.locId.dataset.mach = mach.id; }
+      const loc = findLoc(cust, e.locId.value) || locsOf(cust)[0];
+      const auto = roundTripKm(S.settings.baseGeo, loc);
+      if (auto && (e.km.value === '' || e.km.value === e.km.dataset.auto)) { e.km.value = String(auto); e.km.dataset.auto = String(auto); }
       const hr = j && j.hourRate != null ? num(j.hourRate) : num(S.settings.hourRate);
       const kr = j && j.kmRate != null ? num(j.kmRate) : num(S.settings.kmRate);
       const parts = [];
@@ -1028,6 +1088,7 @@ function jobForm(j, preset = {}) {
       const h = form.querySelector('[data-field="km"] .hint');
       if (h) h.innerHTML = total ? `${parts.length > 1 ? esc(parts.join(' + ')) + ' = ' : 'Totali: '}<b>${money(total)}</b>`
         : (!hr && !kr ? 'Tarifat e orës dhe km i vendos te Cilësimet' : '&nbsp;');
+      if (h && e.km.dataset.auto && e.km.value === e.km.dataset.auto) h.innerHTML += ` <span class="muted">· km të llogaritura (~)</span>`;
     },
     onSave: async (v) => {
       const obj = Object.assign(j ? { ...j } : {}, v, { customerId: v.customerId ? Number(v.customerId) : null, price: v.price === '' ? 0 : v.price, qty: v.qty === '' || !(v.qty > 0) ? 1 : v.qty, hours: num(v.hours), km: num(v.km) });
@@ -1038,11 +1099,12 @@ function jobForm(j, preset = {}) {
       if (obj.status !== 'done') obj.doneDate = '';
       if (!j && preset.quoteId) obj.quoteId = preset.quoteId;
       if (!j && preset.serviceOf) obj.serviceOf = preset.serviceOf;
+      if (!locsOf(getC(obj.customerId)).some((l) => l.id === obj.locId)) obj.locId = '';
       obj.machineId = obj.customerId && String(obj.machine || '').trim() ? await ensureMachine(obj.customerId, obj.machine) : '';
       const saved = await save('jobs', obj);
       if (obj.status === 'done' && (!j || j.status !== 'done') && obj.serviceOf) await completeService(obj.serviceOf, obj.doneDate);
       const bill = obj.status === 'done' && (!j || j.status !== 'done') ? await autoBillJob(saved) : null;
-      if (bill) toast(`Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
+      if (bill) toast(bill.credit ? `Puna u mbyll · ${money(bill.amount)} u zbritën nga kredia` : `Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
       else toast(j ? 'Puna u ruajt' : 'Puna u shtua');
       return () => { if (j) render(); else location.hash = `#/job/${saved.id}`; };
     },
@@ -1052,8 +1114,19 @@ function jobForm(j, preset = {}) {
 /* Kur puna mbyllet, vlera e pafaturuar bëhet pagesë "Pa paguar" (në pritje). */
 async function autoBillJob(j) {
   if (!j || j.status !== 'done') return null;
-  const rest = r2(jobTotal(j) - jobBilled(j.id));
+  let rest = r2(jobTotal(j) - jobBilled(j.id));
   if (!(rest > 0)) return null;
+  const c = getC(j.customerId);
+  if (c && c.creditOn) {
+    const take = Math.min(rest, Math.max(0, creditBalance(c)));
+    if (take > 0) {
+      c.creditLog = creditUses(c);
+      c.creditLog.push({ id: uid(), date: todayISO(), desc: j.title, hours: num(j.hours), amount: r2(take), jobId: j.id });
+      await save('customers', c);
+      rest = r2(rest - take);
+      if (!(rest > 0)) return { credit: true, amount: r2(take), balance: creditBalance(c) };
+    }
+  }
   return save('payments', {
     type: 'income', customerId: j.customerId ?? null, jobId: j.id, quoteId: j.quoteId || undefined,
     amount: rest, description: j.title, date: todayISO(), dueDate: addDays(todayISO(), 15),
@@ -1069,7 +1142,10 @@ async function setJobStatus(id, status) {
   if (status === 'done' && j.serviceOf) await completeService(j.serviceOf, j.doneDate);
   render();
   const bill = status === 'done' ? await autoBillJob(j) : null;
-  if (bill) {
+  if (bill && bill.credit) {
+    render();
+    toast(`Puna u mbyll · ${money(bill.amount)} u zbritën nga kredia (mbetet ${money(bill.balance)})`);
+  } else if (bill) {
     render();
     toast(`Puna u mbyll · ${money(bill.amount)} në pritje pagese`, 'Hap', () => openPayment(bill.id));
   } else {
@@ -2024,6 +2100,7 @@ function machineForm(cid, m) {
   fields.push(
     { name: 'name', label: 'Makineria / pajisja', required: true, placeholder: 'p.sh. Biesse Akron 1400' },
     { name: 'serial', label: 'Nr. serial (opsional)' },
+    ...(cid && locsOf(getC(cid)).length > 1 ? [{ name: 'locId', label: 'Lokacioni', type: 'select', options: locsOf(getC(cid)).map((l) => [l.id, l.name]) }] : []),
     { name: 'svcMonths', label: 'Servis periodik çdo (muaj)', type: 'number', placeholder: 'p.sh. 6', row: true },
     { name: 'svcNext', label: 'Servisi i radhës', type: 'date', hint: 'Bosh = pa servis' },
     { name: 'notes', label: 'Shënime', type: 'textarea', rows: 2, placeholder: 'p.sh. PLC Siemens S7-300, inverter Bonfiglioli' },
@@ -2042,7 +2119,7 @@ function machineForm(cid, m) {
       c.machines = machinesOf(c);
       if (c.machines.some((x) => x.id !== m?.id && normName(x.name) === normName(v.name))) { toast('Kjo makineri ekziston te ky klient'); return false; }
       const months = num(v.svcMonths);
-      const obj = { ...(m || {}), id: m?.id || uid(), name: v.name.trim(), serial: v.serial || '', notes: v.notes || '',
+      const obj = { ...(m || {}), id: m?.id || uid(), name: v.name.trim(), serial: v.serial || '', notes: v.notes || '', locId: v.locId || m?.locId || '',
         svcMonths: months > 0 ? months : 0, svcNext: months > 0 ? (v.svcNext || addMonths(todayISO(), months)) : '' };
       const i = c.machines.findIndex((x) => x.id === obj.id);
       if (i >= 0) c.machines[i] = obj; else c.machines.push(obj);
@@ -2389,6 +2466,301 @@ async function updateWidget() {
   await W.update({ json: JSON.stringify({ due: money(r2(sum(open, dueOf))), overdue: S.payments.filter(isOverdue).length, dueSub: pl(open.length, 'pagesë', 'pagesa'), days }) });
 }
 
+/* ═══════════════ Lokacioni: GPS, link, koordinata, Plus Code ═══════════════ */
+const fmtGeo = (g) => (g && g.lat != null ? `${(+g.lat).toFixed(6)}, ${(+g.lng).toFixed(6)}` : '');
+const hasGeo = (g) => !!(g && isFinite(g.lat) && isFinite(g.lng) && g.lat !== '' && g.lng !== '');
+/* Open Location Code (Plus Code) — dekodim pa internet */
+const OLC = '23456789CFGHJMPQRVWX';
+function olcDecode(code) {
+  code = code.toUpperCase().replace('+', '').replace(/0+$/, '');
+  let lat = -90, lng = -180, res = 20;
+  const pairs = Math.min(code.length, 10);
+  for (let i = 0; i < pairs; i += 2) {
+    lat += OLC.indexOf(code[i]) * res;
+    lng += OLC.indexOf(code[i + 1]) * res;
+    if (i + 2 < pairs) res /= 20;
+  }
+  let latH = res, lngH = res;
+  for (let i = 10; i < code.length; i++) {
+    latH /= 5; lngH /= 4;
+    const d = OLC.indexOf(code[i]);
+    lat += Math.floor(d / 4) * latH; lng += (d % 4) * lngH;
+  }
+  return { lat: lat + latH / 2, lng: lng + lngH / 2 };
+}
+function olcEncode(lat, lng) {
+  // Aritmetikë me numra të plotë (si implementimi zyrtar) — pa gabime rrumbullakimi
+  let la = Math.round((Math.min(90, Math.max(-90, lat)) + 90) * 8000);
+  let ln = Math.round(((((lng + 180) % 360) + 360) % 360) * 8000);
+  if (la >= 180 * 8000) la = 180 * 8000 - 1;
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code = OLC[la % 20] + OLC[ln % 20] + code;
+    la = Math.floor(la / 20); ln = Math.floor(ln / 20);
+  }
+  return code.slice(0, 8) + '+' + code.slice(8);
+}
+/* Kod i shkurtër (p.sh. "7G8Q+X5 Kavajë") rikuperohet nga pika referuese (baza jote) */
+function olcRecover(short, ref) {
+  short = short.toUpperCase();
+  const pad = 8 - short.indexOf('+');
+  if (pad <= 0) return olcDecode(short);
+  const res = Math.pow(20, 2 - pad / 2);
+  const half = res / 2;
+  const prefix = olcEncode(ref.lat, ref.lng).replace('+', '').slice(0, pad);
+  const full = prefix + short.replace('+', '');
+  const c = olcDecode(full.slice(0, 8) + '+' + full.slice(8));
+  if (ref.lat + half < c.lat - 0 && c.lat - res >= -90) c.lat -= res; else if (ref.lat - half > c.lat && c.lat + res <= 90) c.lat += res;
+  if (ref.lng + half < c.lng) c.lng -= res; else if (ref.lng - half > c.lng) c.lng += res;
+  return c;
+}
+/* Nga teksti i ngjitur (link, koordinata, Plus Code) → {lat, lng, url} */
+async function parseGeo(text) {
+  text = String(text || '').trim();
+  if (!text) return null;
+  let t = text;
+  try { t = decodeURIComponent(text); } catch (e) { /* jo i koduar */ }
+  const m3 = t.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  if (m3) return { lat: +m3[1], lng: +m3[2], url: /^https?:/.test(text) ? text : '' };
+  const m = t.match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+  if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) return { lat: +m[1], lng: +m[2], url: /^https?:/.test(text) ? text : '' };
+  const pc = t.match(/\b([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3})\b/i);
+  if (pc) {
+    const code = pc[1].toUpperCase();
+    if (code.indexOf('+') === 8) return { ...olcDecode(code), url: '' };
+    const ref = hasGeo(S.settings.baseGeo) ? S.settings.baseGeo : { lat: 41.3231, lng: 19.4414 }; // Durrës
+    return { ...olcRecover(code, ref), url: '' };
+  }
+  // Link i shkurtër (maps.app.goo.gl) — hapet një herë për të gjetur koordinatat
+  if (/^https?:\/\//.test(text)) {
+    const H = window.Capacitor?.Plugins?.CapacitorHttp;
+    if (NATIVE && H) {
+      try {
+        const r = await H.request({ url: text, method: 'GET', headers: { 'User-Agent': 'Mozilla/5.0' } });
+        const hay = decodeURIComponent((r.url || '') + ' ' + String(r.data || '').slice(0, 200000));
+        const a = hay.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || hay.match(/[@=](-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})/);
+        if (a) return { lat: +a[1], lng: +a[2], url: text };
+      } catch (e) { console.warn('link', e); }
+    }
+    return { lat: '', lng: '', url: text };
+  }
+  return undefined; // nuk u kuptua
+}
+async function myPosition() {
+  const G = window.Capacitor?.Plugins?.Geolocation;
+  if (NATIVE && G) {
+    try { await G.requestPermissions(); } catch (e) { /* vazhdo */ }
+    const p = await G.getCurrentPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    return { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+  }
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) { rej(new Error('Pa GPS')); return; }
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), rej, { enableHighAccuracy: true, timeout: 20000 });
+  });
+}
+async function fillMyPosition(el) {
+  const input = document.getElementById(el.dataset.for);
+  if (!input) return;
+  const hint = input.closest('.field')?.querySelector('.hint');
+  if (hint) hint.textContent = 'Po marr vendndodhjen…';
+  el.disabled = true;
+  try {
+    const p = await myPosition();
+    input.value = `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    if (hint) hint.textContent = `U ruajt pika GPS (saktësia ±${Math.round(p.acc || 0)} m)`;
+  } catch (e) {
+    if (hint) hint.textContent = 'GPS nuk u mor. Ndiz lokacionin e telefonit dhe lejo Atlas.';
+    toast('GPS nuk u mor: ' + (e?.message || e));
+  } finally { el.disabled = false; }
+}
+/* Distanca vajtje-ardhje me rrugë (përafërsisht): vija ajrore × 1,3 × 2 */
+function roundTripKm(a, b) {
+  if (!hasGeo(a) || !hasGeo(b)) return 0;
+  const R = 6371, rad = (x) => x * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)) * 1.3 * 2);
+}
+const locsOf = (c) => (c && Array.isArray(c.locations) ? c.locations : []);
+const findLoc = (c, id) => locsOf(c).find((l) => l.id === id) || null;
+/* Lokacioni i punës: i zgjedhuri → i makinerisë → kryesori i klientit */
+function jobLoc(j) {
+  const c = getC(j.customerId);
+  if (!c) return null;
+  const m = j.machineId ? findMachine(c.id, j.machineId) : null;
+  return findLoc(c, j.locId) || (m && findLoc(c, m.locId)) || locsOf(c)[0] || null;
+}
+function navUrl(loc) {
+  if (!loc) return '';
+  if (hasGeo(loc)) {
+    return S.settings.navApp === 'waze' ? `https://waze.com/ul?ll=${loc.lat},${loc.lng}&navigate=yes`
+      : `https://www.google.com/maps/dir/?api=1&destination=${loc.lat},${loc.lng}`;
+  }
+  return loc.url || '';
+}
+function navLink(loc, label = 'Navigo') {
+  const u = navUrl(loc);
+  return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${icon('pin')}${esc(label)}</a>` : '';
+}
+function locationForm(cid, loc) {
+  const c = getC(cid);
+  if (!c) return;
+  openForm({
+    title: loc ? 'Ndrysho lokacionin' : 'Lokacion i ri',
+    values: loc ? { name: loc.name, geo: fmtGeo(loc) || loc.url || '' } : { name: locsOf(c).length ? '' : 'Kryesor' },
+    fields: [
+      { name: 'name', label: 'Emri', required: true, placeholder: 'p.sh. Fabrika Kavajë, Depoja' },
+      { name: 'geo', label: 'Lokacioni', type: 'geo' },
+    ],
+    onSave: async (v) => {
+      const g = await parseGeo(v.geo);
+      if (g === undefined) { toast('Nuk e kuptova lokacionin. Ngjit linkun, koordinatat ose Plus Code.'); return false; }
+      if (!g) { toast('Vendos lokacionin'); return false; }
+      c.locations = locsOf(c);
+      const obj = { id: loc?.id || uid(), name: v.name.trim(), lat: g.lat, lng: g.lng, url: g.url || '' };
+      const i = c.locations.findIndex((x) => x.id === obj.id);
+      if (i >= 0) c.locations[i] = obj; else c.locations.push(obj);
+      await save('customers', c);
+      toast(hasGeo(obj) ? 'Lokacioni u ruajt' : 'Linku u ruajt (pa koordinata — km nuk llogariten)');
+      return render;
+    },
+  });
+}
+function locationSheet(cid, lid) {
+  const c = getC(cid);
+  const l = findLoc(c, lid);
+  if (!l) return;
+  const items = [];
+  const u = navUrl(l);
+  if (u) items.push({ icon: 'pin', label: `Navigo me ${S.settings.navApp === 'waze' ? 'Waze' : 'Google Maps'}`, run: () => window.open(u, '_blank') });
+  if (hasGeo(l) && c.phone) items.push({ icon: 'whatsapp', label: 'Dërgo lokacionin në WhatsApp', run: () => sendWhatsAppText('', `${c.name} – ${l.name}\nhttps://maps.google.com/?q=${l.lat},${l.lng}`) });
+  items.push({ icon: 'edit', label: 'Ndrysho', run: () => locationForm(cid, l) });
+  if (locsOf(c)[0] !== l) items.push({ icon: 'check', label: 'Bëje kryesor', run: async () => { c.locations = [l, ...locsOf(c).filter((x) => x !== l)]; await save('customers', c); render(); } });
+  items.push({ icon: 'trash', label: 'Fshi', danger: true, run: async () => { c.locations = locsOf(c).filter((x) => x !== l); await save('customers', c); render(); toast('Lokacioni u fshi'); } });
+  const base = S.settings.baseGeo;
+  actionSheet(`<b>${esc(l.name)}</b><div class="muted" style="margin-top:4px">${hasGeo(l) ? esc(fmtGeo(l)) : 'Vetëm link'}${hasGeo(l) && hasGeo(base) ? ` · ~${roundTripKm(base, l)} km vajtje-ardhje` : ''}</div>`, '', items);
+}
+
+/* ═══════════════ Kredia e parapaguar ═══════════════ */
+const creditTopups = (c) => S.payments.filter((p) => p.customerId === c.id && p.creditTopup);
+const creditUses = (c) => (Array.isArray(c.creditLog) ? c.creditLog : []);
+const creditBalance = (c) => r2(sum(creditTopups(c), paidOf) - sum(creditUses(c), 'amount'));
+const creditUsedForJob = (id) => r2(sum(S.customers.flatMap((c) => creditUses(c).filter((u) => u.jobId === id)), 'amount'));
+const creditLow = (c) => c.creditOn && creditBalance(c) <= num(c.creditMin);
+function creditCard(c) {
+  const bal = creditBalance(c);
+  const low = creditLow(c);
+  const hist = [
+    ...creditTopups(c).map((p) => ({ d: p.paidDate || p.date, t: 'Rimbushje', a: paidOf(p), plus: true })),
+    ...creditUses(c).map((u) => ({ d: u.date, t: u.desc + (num(u.hours) ? ` · ${fmtNum(u.hours).replace(/,00$/, '')} orë` : ''), a: num(u.amount), plus: false, id: u.id, jobId: u.jobId })),
+  ].sort((a, b) => (b.d || '').localeCompare(a.d || '')).slice(0, 8);
+  return `<div class="section"><div class="section-head"><h2>Kredi e parapaguar</h2></div>
+    <div class="card pad credit${low ? ' low' : ''}"><div class="cr-top"><div><span>Kredia e mbetur</span><b>${money(bal)}</b></div>
+      ${low ? `<span class="badge bad">${bal <= 0 ? 'Mbaroi' : 'E ulët'}</span>` : ''}</div>
+      <div class="btn-row"><button class="btn primary" data-action="credit-topup" data-id="${c.id}">${icon('plus')} Rimbush</button>
+        <button class="btn" data-action="credit-use" data-id="${c.id}">${icon('wallet')} Përdor</button>
+        ${c.phone ? `<button class="btn" data-action="credit-notify" data-id="${c.id}">${icon('whatsapp')} Njofto</button>` : ''}</div></div>
+    ${hist.length ? `<div class="list" style="margin-top:8px">${hist.map((h) => `<div class="row"${h.jobId ? ` data-action="go" data-to="#/job/${h.jobId}"` : ''}><div class="row-main"><div class="row-title">${esc(h.t)}</div><div class="row-sub">${esc(h.d ? fmtDate(h.d, true) : '')}</div></div>
+      <div class="row-end"><span class="amount ${h.plus ? 'pos' : 'neg'}">${h.plus ? '+' : '−'}${money(h.a)}</span></div></div>`).join('')}</div>` : ''}</div>`;
+}
+function creditTopupForm(cid) {
+  const c = getC(cid);
+  openForm({
+    title: 'Rimbushje kredie',
+    values: { date: todayISO(), method: 'bank', amount: c.creditLastTopup || '' },
+    fields: [
+      { name: 'amount', label: `Shuma e paguar (${S.settings.currency})`, type: 'number', required: true },
+      { name: 'date', label: 'Data', type: 'date', row: true },
+      { name: 'method', label: 'Mënyra', type: 'select', options: [['cash', 'Cash'], ['bank', 'Bankë'], ['other', 'Tjetër']] },
+    ],
+    onSave: async (v) => {
+      const a = r2(num(v.amount));
+      if (!(a > 0)) { toast('Shkruaj shumën'); return false; }
+      await save('payments', syncPay({ type: 'income', customerId: c.id, amount: a, description: 'Rimbushje kredie', date: v.date || todayISO(), method: v.method, paid: [{ date: v.date || todayISO(), amount: a }], creditTopup: true }));
+      c.creditLastTopup = a;
+      await save('customers', c);
+      toast(`Kredia u rimbush · ${money(creditBalance(c))}`);
+      return render;
+    },
+  });
+}
+function creditUseForm(cid) {
+  const c = getC(cid);
+  const rate = num(S.settings.hourRate);
+  openForm({
+    title: 'Përdor kredi',
+    values: { date: todayISO(), desc: 'Asistencë remote' },
+    fields: [
+      { name: 'desc', label: 'Shërbimi', required: true, placeholder: 'p.sh. Asistencë remote PLC' },
+      { name: 'hours', label: 'Orë', type: 'number', placeholder: '0', row: true },
+      { name: 'amount', label: `Shuma (${S.settings.currency})`, type: 'number', hint: rate ? `Bosh = orë × ${money(rate)}` : ' ' },
+      { name: 'date', label: 'Data', type: 'date' },
+    ],
+    onSave: async (v) => {
+      const a = r2(num(v.amount) || num(v.hours) * rate);
+      if (!(a > 0)) { toast('Shkruaj shumën ose orët'); return false; }
+      c.creditLog = creditUses(c);
+      c.creditLog.push({ id: uid(), date: v.date || todayISO(), desc: v.desc, hours: num(v.hours), amount: a });
+      await save('customers', c);
+      const bal = creditBalance(c);
+      toast(`U zbritën ${money(a)} · mbetet ${money(bal)}`, bal <= num(c.creditMin) && c.phone ? 'Njofto klientin' : '', () => creditNotify(c.id));
+      return render;
+    },
+  });
+}
+async function creditNotify(cid) {
+  const c = getC(cid);
+  const bal = creditBalance(c);
+  const last = creditUses(c).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5)
+    .map((u) => `• ${fmtDateNum(u.date)} ${u.desc}${num(u.hours) ? ` (${fmtNum(u.hours).replace(/,00$/, '')} orë)` : ''}: ${money(u.amount)}`).join('\n');
+  const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+  const text = `Përshëndetje${c.contact ? ' ' + c.contact : ''},\nkredia juaj e parapaguar për shërbimet tona është ${bal <= 0 ? 'mbaruar' : 'ulur'}: ${money(bal)}.${last ? `\n\nShërbimet e fundit:\n${last}` : ''}\n\nJu lutemi rimbushni kredinë për të vazhduar asistencën.${firm}`;
+  await sendWhatsAppText(waNumber(c.phone), text);
+}
+
+/* ═══════════════ Kontrolli i ditës (në darkë) ═══════════════ */
+function viewDayCheck() {
+  const t = todayISO(), tm = addDays(t, 1);
+  const open = S.jobs.filter((j) => isActiveJob(j) && j.date && j.date <= t).sort(jobSort);
+  const closed = S.jobs.filter((j) => j.status === 'done' && j.doneDate === t);
+  const got = collectedIn(t);
+  const exp = S.payments.filter((p) => !isIncome(p) && p.date === t);
+  const usedCredit = S.customers.flatMap((c) => creditUses(c).filter((u) => u.date === t).map((u) => ({ c, u })));
+  const tomorrow = [...S.jobs.filter((j) => isActiveJob(j) && j.date === tm).sort(jobSort).map(jobRow), ...allServices().filter((x) => x.m.svcNext === tm).map(svcRow)];
+  const done = S.settings.dayClosed === t;
+  const step = (n, title, ok, inner) => `<div class="dc-step${ok ? ' ok' : ''}"><div class="dc-head"><span class="dc-n">${ok ? icon('check') : n}</span><b>${title}</b></div>${inner}</div>`;
+
+  let body = `<div class="muted" style="margin:-4px 0 12px">${esc(fmtDate(t, true))} · 2 minuta për të mbyllur ditën të rregullt</div>`;
+  body += step(1, 'Punët e hapura', !open.length, open.length ? `<div class="list">${open.map((j) => `<div class="dc-job">${jobRow(j)}<div class="dc-acts">
+      <button class="btn sm" data-action="job-status" data-id="${j.id}" data-status="done">${icon('check')} Përfundo</button>
+      <button class="btn sm" data-action="job-tomorrow" data-id="${j.id}">Shtyje nesër</button></div></div>`).join('')}</div>` : '<div class="dc-ok">Asnjë punë e hapur për sot</div>');
+  const miss = closed.map((j) => ({ j, m: [!jobTotal(j) && 'çmimi', !j.workDone && 'puna e kryer', !num(j.hours) && 'orët'].filter(Boolean) })).filter((x) => x.m.length);
+  body += step(2, 'Punët e mbyllura sot', closed.length && !miss.length, closed.length ? `<div class="list">${closed.map((j) => {
+      const mm = miss.find((x) => x.j === j)?.m || [];
+      return `<div class="dc-job">${jobRow(j)}${mm.length ? `<div class="dc-acts"><span class="dc-miss">Mungon: ${mm.join(', ')}</span><button class="btn sm" data-action="edit-job" data-id="${j.id}">${icon('edit')} Plotëso</button></div>` : ''}</div>`;
+    }).join('')}</div>` : '<div class="dc-ok muted">Asnjë punë e mbyllur sot</div>');
+  body += step(3, 'Paratë e ditës', false, `<div class="card"><div class="money-grid">
+      <div><span>Arkëtuar sot</span><b style="color:var(--ok)">${money(got.total)}</b></div>
+      <div><span>Shpenzime sot</span><b style="color:var(--bad)">${money(r2(sum(exp, 'amount')))}</b></div>
+      <div><span>Kredi e përdorur</span><b>${money(r2(sum(usedCredit, (x) => x.u.amount)))}</b></div></div></div>
+    <div class="btn-row"><button class="btn sm" data-action="go" data-to="#/payments?f=pending">${icon('wallet')} Regjistro arkëtim</button>
+      <button class="btn sm" data-action="new-payment" data-type="expense">${icon('plus')} Shto shpenzim</button></div>`);
+  body += step(4, 'Nesër', false, tomorrow.length ? `<div class="list">${tomorrow.join('')}</div>` : '<div class="dc-ok muted">Asgjë e planifikuar për nesër</div>');
+  body += `<div class="btn-row" style="justify-content:center;margin-top:18px">${done
+    ? `<div class="dc-closed">${icon('check')} Dita u mbyll</div>`
+    : `<button class="btn primary" data-action="day-close">${icon('check')} Mbyll ditën</button>`}</div>`;
+  return { title: 'Kontrolli i ditës', back: '#/home', tab: 'home', body };
+}
+function dayCheckFor(day) {
+  const open = S.jobs.filter((j) => isActiveJob(j) && j.date && j.date <= day).length;
+  const tm = S.jobs.filter((j) => isActiveJob(j) && j.date === addDays(day, 1)).length + allServices().filter((x) => x.m.svcNext === addDays(day, 1)).length;
+  const parts = [];
+  parts.push(open ? `${pl(open, 'punë e hapur', 'punë të hapura')} — mbylli ose shtyji` : 'Shëno orët, shpenzimet dhe arkëtimet e sotme');
+  if (tm) parts.push(`Nesër: ${pl(tm, 'punë', 'punë')}`);
+  return { title: 'Atlas · Kontrolli i ditës', body: parts.join('\n') };
+}
+
 /* ═══════════════ Cilësimet: forma ═══════════════ */
 function companyForm() {
   const s = S.settings;
@@ -2408,18 +2780,42 @@ function companyForm() {
   });
 }
 
+function locSettingsForm() {
+  openForm({
+    title: 'Lokacioni dhe navigimi',
+    values: { baseGeo: fmtGeo(S.settings.baseGeo), navApp: S.settings.navApp || 'google' },
+    fields: [
+      { name: 'baseGeo', label: 'Baza ime (nga nisem për punë)', type: 'geo', hint: 'Shtyp "Ku jam" kur je në bazë. Nga këtu llogariten km vajtje-ardhje.' },
+      { name: 'navApp', label: 'Navigo me', type: 'select', options: [['google', 'Google Maps'], ['waze', 'Waze']] },
+    ],
+    onSave: async (v) => {
+      const g = await parseGeo(v.baseGeo);
+      if (g === undefined || (g && !hasGeo(g))) { toast('Për bazën duhen koordinata. Shtyp "Ku jam".'); return false; }
+      S.settings.baseGeo = g ? { lat: g.lat, lng: g.lng } : null;
+      S.settings.navApp = v.navApp;
+      await saveSettings();
+      toast('U ruajt');
+      return render;
+    },
+  });
+}
+
 /* ═══════════════ Njoftimet ditore ═══════════════ */
 function notifForm() {
   openForm({
     title: 'Njoftimet',
-    values: { ...S.settings, notifEnabled: S.settings.notifEnabled ? '1' : '0' },
+    values: { ...S.settings, notifEnabled: S.settings.notifEnabled ? '1' : '0', dayCheck: S.settings.dayCheck === false ? '0' : '1' },
     fields: [
       { name: 'notifEnabled', label: 'Përmbledhja ditore', type: 'select', options: [['1', 'Aktive'], ['0', 'Joaktive']] },
       { name: 'notifHour', label: 'Ora e njoftimit', type: 'time', hint: 'Njoftimi vjen çdo ditë në këtë orë, vetëm nëse ka diçka për të parë.' },
+      { name: 'dayCheck', label: 'Kontrolli i ditës (në darkë)', type: 'select', options: [['1', 'Aktiv'], ['0', 'Joaktiv']], group: 'Mbyllja e ditës' },
+      { name: 'dayCheckHour', label: 'Ora e kontrollit', type: 'time', hint: 'Të kujton të mbyllësh punët, të shënosh orët, shpenzimet dhe arkëtimet e ditës.' },
     ],
     onSave: async (v) => {
       S.settings.notifEnabled = v.notifEnabled === '1';
       S.settings.notifHour = /^\d{2}:\d{2}$/.test(v.notifHour) ? v.notifHour : '08:00';
+      S.settings.dayCheck = v.dayCheck === '1';
+      S.settings.dayCheckHour = /^\d{2}:\d{2}$/.test(v.dayCheckHour) ? v.dayCheckHour : '19:00';
       await saveSettings();
       if (S.settings.notifEnabled && NATIVE) await ensureNotifPermission(true);
       await scheduleDigest();
@@ -2450,6 +2846,8 @@ function digestFor(day) {
   if (svc3.length) lines.unshift(`Servis pas 3 ditësh: ${nm(svc3)}`);
   if (svcDay.length) lines.unshift(`Servis sot: ${nm(svcDay)}`);
   if (svcLate.length) lines.push(`Servise të vonuara: ${svcLate.length}`);
+  const lowCr = S.customers.filter(creditLow);
+  if (lowCr.length) lines.push(`Kredi e ulët: ${lowCr.slice(0, 3).map((c) => `${c.name} (${money(creditBalance(c))})`).join(', ')}`);
   if (!lines.length) return null;
   const title = svc3.length || svcDay.length ? 'Atlas · Servis periodik' : dueToday.length || overdue.length ? 'Atlas · Afate pagesash dhe punë' : 'Atlas · Punët e tua';
   return { title, body: lines.join('\n') };
@@ -2478,14 +2876,21 @@ async function scheduleDigest() {
   const LN = window.Capacitor?.Plugins?.LocalNotifications;
   if (!NATIVE || !LN) return;
   const pending = await LN.getPending();
-  const mine = (pending.notifications || []).filter((n) => n.id >= 7000 && n.id < 7100);
+  const mine = (pending.notifications || []).filter((n) => n.id >= 7000 && n.id < 7200);
   if (mine.length) await LN.cancel({ notifications: mine.map((n) => ({ id: n.id })) });
-  if (!S.settings.notifEnabled) return;
+  if (!S.settings.notifEnabled && !S.settings.dayCheck) return;
   if (!(await ensureNotifPermission(false))) return;
   const [hh, mm] = (S.settings.notifHour || '08:00').split(':').map(Number);
   const now = new Date();
   const list = [];
   for (let i = 0; i < 14; i++) {
+    if (S.settings.dayCheck) {
+      const [eh, em] = (S.settings.dayCheckHour || '19:00').split(':').map(Number);
+      const ev = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, eh, em, 0);
+      const dc = dayCheckFor(isoDate(ev));
+      if (ev > now && !(i === 0 && S.settings.dayClosed === todayISO())) list.push({ id: 7100 + i, title: dc.title, body: dc.body, largeBody: dc.body, schedule: { at: ev, allowWhileIdle: true }, smallIcon: 'ic_stat_atlas', iconColor: '#0067C0', extra: { hash: '#/daycheck' } });
+    }
+    if (!S.settings.notifEnabled) continue;
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, hh, mm, 0);
     if (at <= now) continue;
     const d = digestFor(isoDate(at));
@@ -2620,7 +3025,16 @@ const ACTIONS = {
   'edit-job': (el) => jobForm(getJ(+el.dataset.id)),
   'delete-job': (el) => deleteJob(+el.dataset.id),
   'job-status': (el) => setJobStatus(+el.dataset.id, el.dataset.status),
-  'new-payment': (el) => paymentForm(null, el.dataset.job ? { jobId: +el.dataset.job } : el.dataset.customer ? { customerId: el.dataset.customer } : {}),
+  'new-payment': (el) => paymentForm(null, el.dataset.type === 'expense' ? { type: 'expense', status: 'paid', category: 'parts' } : el.dataset.job ? { jobId: +el.dataset.job } : el.dataset.customer ? { customerId: el.dataset.customer } : {}),
+  'geo-gps': (el) => fillMyPosition(el),
+  'loc-new': (el) => locationForm(+el.dataset.id, null),
+  'loc-open': (el) => locationSheet(+el.dataset.id, el.dataset.loc),
+  'edit-loc-settings': () => locSettingsForm(),
+  'credit-topup': (el) => creditTopupForm(+el.dataset.id),
+  'credit-use': (el) => creditUseForm(+el.dataset.id),
+  'credit-notify': (el) => creditNotify(+el.dataset.id),
+  'job-tomorrow': async (el) => { const j = getJ(+el.dataset.id); if (!j) return; j.date = addDays(todayISO(), 1); await save('jobs', j); render(); toast('U shty për nesër'); },
+  'day-close': async () => { S.settings.dayClosed = todayISO(); await saveSettings(); render(); toast('Dita u mbyll. Natën e mirë!'); },
   'open-payment': (el) => openPayment(+el.dataset.id),
   'new-quote': (el) => quoteEditor(null, el.dataset.customer ? { customerId: el.dataset.customer } : {}),
   'edit-quote': (el) => quoteEditor(getQ(+el.dataset.id)),
@@ -2676,7 +3090,7 @@ const ACTIONS = {
 
 function onClick(e) {
   const el = e.target.closest('[data-action]');
-  if (!el || el.closest('.sheet-wrap, .dialog-wrap')) return;
+  if (!el || (el.closest('.sheet-wrap, .dialog-wrap') && !el.hasAttribute('data-in-sheet'))) return;
   const fn = ACTIONS[el.dataset.action];
   if (!fn) return;
   e.preventDefault();
@@ -2703,7 +3117,10 @@ async function requestPersist() {
 async function setupNotifications() {
   const LN = window.Capacitor?.Plugins?.LocalNotifications;
   if (!LN) return;
-  LN.addListener('localNotificationActionPerformed', () => { if (location.hash !== '#/home') location.hash = '#/home'; });
+  LN.addListener('localNotificationActionPerformed', (a) => {
+    const to = a?.notification?.extra?.hash || '#/home';
+    if (location.hash !== to) location.hash = to;
+  });
   try {
     if (S.settings.notifEnabled) await ensureNotifPermission(true);
     await scheduleDigest();

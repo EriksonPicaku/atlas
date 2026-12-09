@@ -377,3 +377,25 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .keys button svg { width: 26px; height: 26px; }
 .keys button[data-k="del"], .keys button[data-k="bio"] { border: 0; background: transparent; }
 .lock-cancel { margin-top: 18px; border: 0; background: transparent; color: var(--accent); font-size: 15px; padding: 8px 16px; }
+
+/* ── Lokacioni, kredia, kontrolli i ditës ── */
+.geo-in { display: flex; gap: 8px; align-items: stretch; }
+.geo-in input { flex: 1; min-width: 0; }
+.geo-in .btn { white-space: nowrap; flex: none; }
+.credit .cr-top { display: flex; justify-content: space-between; align-items: center; }
+.credit .cr-top span { display: block; font-size: 13px; color: var(--text2); }
+.credit .cr-top b { font-size: 24px; color: var(--ok); font-variant-numeric: tabular-nums; }
+.credit.low .cr-top b { color: var(--bad); }
+.dc-step { margin-bottom: 16px; }
+.dc-head { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 15px; }
+.dc-n { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+.dc-step.ok .dc-n { background: var(--ok); }
+.dc-n svg { width: 14px; height: 14px; }
+.dc-ok { padding: 12px 14px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--r); font-size: 14px; }
+.dc-job { border-bottom: 1px solid var(--stroke); }
+.dc-job:last-child { border-bottom: 0; }
+.dc-job .row { border-bottom: 0; }
+.dc-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 14px 12px; }
+.dc-miss { font-size: 12.5px; color: var(--warn); flex: 1; }
+.dc-closed { display: flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 600; }
+a.notice { color: inherit; text-decoration: none; }

@@ -59,4 +59,8 @@
     <!-- Backup automatik në Documents (vetëm Android 10 e më të vjetër kërkon leje) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Lokacioni merret vetëm kur shtyp "Ku jam" -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 </manifest>
