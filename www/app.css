@@ -344,3 +344,36 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .hb-track div.ok { background: var(--ok); }
 .hbar small { color: var(--text2); font-size: 12px; }
 .chart *:not([data-action]) { pointer-events: none; }
+
+/* ── Makineri, agjenda, kyçi ─────────────── */
+.avatar.sm { width: 36px; height: 36px; font-size: 13px; }
+.avatar.sm svg { width: 18px; height: 18px; }
+.row-note { font-size: 12.5px; color: var(--text2); margin-top: 3px; line-height: 1.35; }
+.auto-bk { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--stroke); font-size: 14px; }
+.ag-day { margin-bottom: 14px; }
+.ag-head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 6px; font-size: 14px; }
+.ag-head span { color: var(--text2); font-size: 13px; }
+.ag-day.today .ag-head b, .ag-day.today .ag-head span { color: var(--accent); }
+.ag-day.past { opacity: .7; }
+.ag-empty { padding: 10px 14px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--r); color: var(--text3, #9a9a9a); font-size: 13px; }
+
+.lock { position: fixed; inset: 0; z-index: 9999; background: var(--bg); display: flex; align-items: center; justify-content: center;
+  padding: env(safe-area-inset-top, 0) 16px env(safe-area-inset-bottom, 0); animation: lockIn .15s ease-out; }
+@keyframes lockIn { from { opacity: 0; } to { opacity: 1; } }
+.lock-box { width: 100%; max-width: 320px; text-align: center; }
+.lock-logo { width: 64px; height: 64px; border-radius: 16px; margin-bottom: 12px; }
+.lock h2 { margin: 0; font-size: 22px; }
+.lock-sub { margin: 4px 0 18px; color: var(--text2); }
+.dots { display: flex; justify-content: center; gap: 16px; }
+.dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); transition: background .12s; }
+.dots i.on { background: var(--accent); }
+.dots.shake { animation: shake .3s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-4px); } }
+.lock-err { min-height: 20px; margin: 10px 0 8px; color: var(--bad); font-size: 13.5px; }
+.keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px 24px; justify-content: center; }
+.keys button { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--stroke); background: var(--card); font-size: 26px; font-weight: 500; color: var(--text);
+  display: flex; align-items: center; justify-content: center; transition: background .12s, transform .08s; }
+.keys button:active { background: var(--accent-bg); transform: scale(.95); }
+.keys button svg { width: 26px; height: 26px; }
+.keys button[data-k="del"], .keys button[data-k="bio"] { border: 0; background: transparent; }
+.lock-cancel { margin-top: 18px; border: 0; background: transparent; color: var(--accent); font-size: 15px; padding: 8px 16px; }

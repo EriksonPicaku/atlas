@@ -387,3 +387,107 @@ function buildReportPdf(j) {
   }
   return doc.output('blob');
 }
+
+/* Faturë proforma — dokument informues (jo faturë tatimore).
+   d = { no, date, customerId, title, lines:[{desc,qty,unit,price}], vat, discount, paid } */
+function buildProformaPdf(d) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const s = S.settings;
+  const c = getC(d.customerId);
+  const cur = s.currency;
+  const m = (n) => `${fmtNum(n)} ${cur}`;
+  const L = 18, R = 192, W = R - L, PAGE_H = 297, BOTTOM = 272;
+  const ACCENT = [0, 103, 192], TEXT = [27, 27, 27], GREY = [100, 100, 100], LINE = [220, 220, 220], FILL = [243, 246, 250];
+  let y = 20;
+  const color = (rgb) => doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+  const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+  const hr = (yy) => { doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.3); doc.line(L, yy, R, yy); };
+
+  font('bold', 15); color(TEXT);
+  const comp = doc.splitTextToSize(s.companyName || '', 100);
+  if (s.companyName) doc.text(comp, L, y);
+  let yl = y + (s.companyName ? comp.length * 6 : 0);
+  font('normal', 9); color(GREY);
+  for (const line of [s.companyAddress, s.companyPhone ? 'Tel: ' + s.companyPhone : '', s.companyEmail, s.companyNipt ? 'NIPT: ' + s.companyNipt : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 100); doc.text(ls, L, yl); yl += ls.length * 4.4;
+  }
+  font('bold', 18); color(ACCENT); doc.text('FATURË PROFORMA', R, y + 1, { align: 'right' });
+  font('bold', 10); color(TEXT); doc.text('Nr. ' + d.no, R, y + 9, { align: 'right' });
+  font('normal', 9); color(GREY); doc.text('Data: ' + fmtDateNum(d.date || todayISO()), R, y + 15, { align: 'right' });
+  y = Math.max(yl, y + 20) + 6; hr(y); y += 8;
+
+  font('bold', 8); color(GREY); doc.text('KLIENTI', L, y); if (d.title) doc.text('OBJEKTI', 112, y); y += 5;
+  let yc = y, yo = y;
+  font('bold', 11); color(TEXT);
+  const nl = doc.splitTextToSize(c ? c.name : '—', 88); doc.text(nl, L, yc); yc += nl.length * 5;
+  font('normal', 9); color(GREY);
+  for (const line of [c?.address, c?.nipt ? 'NIPT: ' + c.nipt : '', c?.phone ? 'Tel: ' + c.phone : ''].filter(Boolean)) {
+    const ls = doc.splitTextToSize(line, 88); doc.text(ls, L, yc); yc += ls.length * 4.4;
+  }
+  if (d.title) { font('normal', 10); color(TEXT); const tl = doc.splitTextToSize(d.title, R - 112); doc.text(tl, 112, yo); yo += tl.length * 5; }
+  y = Math.max(yc, yo) + 8;
+
+  const COL = { nr: L + 2, desc: L + 10, qty: 128, unit: 131, price: 166, total: R - 2 }, DESC_W = 92;
+  const head = () => {
+    doc.setFillColor(FILL[0], FILL[1], FILL[2]); doc.rect(L, y - 5, W, 8, 'F');
+    font('bold', 8.5); color(GREY);
+    doc.text('Nr', COL.nr, y); doc.text('Përshkrimi', COL.desc, y); doc.text('Sasia', COL.qty, y, { align: 'right' });
+    doc.text('Njësia', COL.unit, y); doc.text('Çmimi', COL.price, y, { align: 'right' }); doc.text('Vlera', COL.total, y, { align: 'right' });
+    y += 7;
+  };
+  head();
+  let subtotal = 0;
+  d.lines.forEach((it, i) => {
+    const q = num(it.qty), pr = num(it.price), tot = r2(q * pr);
+    subtotal += tot;
+    font('normal', 9.5);
+    const lines = doc.splitTextToSize(it.desc || '', DESC_W);
+    const h = lines.length * 4.6 + 3;
+    if (y + h > BOTTOM) { doc.addPage(); y = 20; head(); }
+    color(GREY); doc.text(String(i + 1), COL.nr, y);
+    color(TEXT); doc.text(lines, COL.desc, y);
+    doc.text(fmtNum(q).replace(/,00$/, ''), COL.qty, y, { align: 'right' });
+    color(GREY); doc.text(it.unit || '', COL.unit, y);
+    color(TEXT); doc.text(fmtNum(pr), COL.price, y, { align: 'right' });
+    font('bold', 9.5); doc.text(fmtNum(tot), COL.total, y, { align: 'right' });
+    y += h;
+    doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.2); doc.line(L, y - 3.5, R, y - 3.5);
+  });
+  subtotal = r2(subtotal);
+  const disc = r2(subtotal * num(d.discount) / 100);
+  const base = r2(subtotal - disc);
+  const vat = r2(base * num(d.vat) / 100);
+  const total = r2(base + vat);
+  const paid = r2(num(d.paid));
+
+  const rows = [['Nëntotali', m(subtotal)]];
+  if (disc) rows.push([`Zbritje ${fmtNum(d.discount).replace(/,00$/, '')}%`, '-' + m(disc)]);
+  if (num(d.vat)) rows.push([`TVSH ${fmtNum(d.vat).replace(/,00$/, '')}%`, m(vat)]);
+  if (y + 40 > BOTTOM) { doc.addPage(); y = 20; }
+  y += 3;
+  font('normal', 10);
+  if (rows.length > 1) for (const [k, v] of rows) { color(GREY); doc.text(k, 112, y); color(TEXT); doc.text(v, R - 2, y, { align: 'right' }); y += 6; }
+  doc.setDrawColor(ACCENT[0], ACCENT[1], ACCENT[2]); doc.setLineWidth(0.5); doc.line(110, y - 2, R, y - 2); y += 4;
+  font('bold', 12.5); color(ACCENT); doc.text('TOTALI', 112, y); doc.text(m(total), R - 2, y, { align: 'right' }); y += 7;
+  if (paid > 0) {
+    font('normal', 10); color(GREY); doc.text('Paguar', 112, y); color(TEXT); doc.text('-' + m(paid), R - 2, y, { align: 'right' }); y += 6;
+    font('bold', 11); color(TEXT); doc.text('PËR T\'U PAGUAR', 112, y); doc.text(m(Math.max(0, r2(total - paid))), R - 2, y, { align: 'right' }); y += 6;
+  }
+  y += 8;
+  if (s.bankInfo) {
+    if (y + 20 > BOTTOM) { doc.addPage(); y = 20; }
+    font('bold', 8.5); color(ACCENT); doc.text('PAGESA NË LLOGARINË', L, y); y += 2; hr(y); y += 5;
+    font('normal', 9.5); color(TEXT);
+    const bl = doc.splitTextToSize(s.bankInfo, W); doc.text(bl, L, y); y += bl.length * 4.6 + 4;
+  }
+  font('normal', 8); color(GREY);
+  doc.text(doc.splitTextToSize('Faturë proforma — dokument informues për pagesën. Nuk është faturë tatimore.', W), L, Math.max(y + 4, 262));
+
+  const pages = doc.getNumberOfPages();
+  for (let pg = 1; pg <= pages; pg++) {
+    doc.setPage(pg); font('normal', 7.5); color([150, 150, 150]);
+    doc.text(`Proforma ${d.no}  ·  Faqe ${pg}/${pages}`, R, PAGE_H - 10, { align: 'right' });
+  }
+  return { blob: doc.output('blob'), total };
+}

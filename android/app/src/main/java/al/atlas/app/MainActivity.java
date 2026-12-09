@@ -16,6 +16,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Plugin-i ynë duhet regjistruar para super.onCreate()
         registerPlugin(WhatsAppSharePlugin.class);
+        registerPlugin(BiometricPlugin.class);
+        registerPlugin(WidgetPlugin.class);
         super.onCreate(savedInstanceState);
 
         // E njëjta sjellje në çdo version Android: app-i vizaton vetë hapësirat

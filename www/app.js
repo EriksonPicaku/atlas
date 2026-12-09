@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -25,6 +25,13 @@ const DEFAULT_SETTINGS = {
   quoteTerms: 'Oferta është e vlefshme 30 ditë nga data e lëshimit.\nPagesa kryhet brenda 15 ditëve nga përfundimi i punës.',
   lastBackup: null,
   waApp: '',
+  autoBackup: true,
+  autoBackupLast: 0,
+  proformaPrefix: 'PF',
+  proformaNext: 1,
+  bankInfo: '',
+  pinHash: '',
+  pinBio: false,
   catalog: [],
   hourRate: 0,
   kmRate: 0,
@@ -69,6 +76,10 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   whatsapp: '<path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z"/><path d="M9.3 8.6c-.4 1.6.9 4 2.6 5.4 1.3 1 2.6 1.4 3.5 1l.6-1.3-1.8-1-1 .8c-.8-.4-1.6-1.2-2-2l.7-1-1-1.8Z"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  fingerprint: '<path d="M12 11v4a6 6 0 0 1-1.5 4"/><path d="M8.5 8.5A5 5 0 0 1 17 12v2a10 10 0 0 1-1 4.5"/><path d="M5 12a7 7 0 0 1 12.5-4.3"/><path d="M8 16.5A8 8 0 0 0 9 12a3 3 0 0 1 6 0"/>',
+  tool: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
@@ -297,6 +308,10 @@ function render() {
     case 'settings': v = viewSettings(); break;
     case 'catalog': v = viewCatalog(); break;
     case 'stats': v = viewStats(q); break;
+    case 'machine': v = viewMachine(id, parts[2]); break;
+    case 'services': v = viewServices(); break;
+    case 'agenda': v = viewAgenda(q); break;
+    case 'search': v = viewSearch(); break;
     default: location.replace('#/home'); return;
   }
   const app = $('#app');
@@ -377,6 +392,8 @@ function viewHome() {
   if (overdue.length) {
     body += section('Pagesa me vonesë', `<div class="list">${overdue.slice(0, 5).map(paymentRow).join('')}</div>`, overdue.length > 5 ? ['Të gjitha', '#/payments?f=pending'] : null);
   }
+  const svcSoon = allServices().filter((x) => daysBetween(todayISO(), x.m.svcNext) <= 14);
+  if (svcSoon.length) body += section('Servise periodike', `<div class="list">${svcSoon.slice(0, 4).map(svcRow).join('')}</div>`, ['Të gjitha', '#/services']);
   body += section('Punët në vijim',
     upcoming.length ? `<div class="list">${upcoming.map(jobRow).join('')}</div>` : `<div class="list"><div class="empty-line">Nuk ka punë aktive</div></div>`,
     active.length > 6 ? ['Të gjitha', '#/jobs'] : null);
@@ -385,7 +402,7 @@ function viewHome() {
     body += section('Oferta pa përgjigje', `<div class="list">${recentQ.map(quoteRow).join('')}</div>`, openQ.length > 3 ? ['Të gjitha', '#/quotes?f=open'] : null);
   }
 
-  return { title: 'Atlas', tab: 'home', body, actions: [{ icon: 'chart', action: 'go', to: '#/stats', label: 'Pasqyra' }, { icon: 'gear', action: 'settings', label: 'Cilësimet' }] };
+  return { title: 'Atlas', tab: 'home', body, actions: [{ icon: 'search', action: 'go', to: '#/search', label: 'Kërko' }, { icon: 'chart', action: 'go', to: '#/stats', label: 'Pasqyra' }, { icon: 'gear', action: 'settings', label: 'Cilësimet' }] };
 }
 
 function section(title, inner, link) {
@@ -497,6 +514,9 @@ function viewCustomer(id) {
   ].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:8px">${info.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>`;
 
+  const machines = machinesOf(c);
+  body += `<div class="section"><div class="section-head"><h2>Makineritë</h2><button class="link" data-action="new-machine" data-id="${id}">${icon('plus')} Shto</button></div>
+    ${machines.length ? `<div class="list">${machines.map((m) => machineRow(c, m)).join('')}</div>` : '<div class="list"><div class="empty-line">Shto makineritë e klientit për historikun dhe servisin periodik</div></div>'}</div>`;
   body += sectionWithAdd('Punët', jobs.length ? `<div class="list">${jobs.map(jobRow).join('')}</div>` : `<div class="list"><div class="empty-line">Asnjë punë</div></div>`, 'new-job', { customer: id });
   body += sectionWithAdd('Pagesat', pays.length ? `<div class="list">${pays.map(paymentRow).join('')}</div>` : `<div class="list"><div class="empty-line">Asnjë pagesë</div></div>`, 'new-payment', { customer: id });
   body += sectionWithAdd('Ofertat', quotes.length ? `<div class="list">${quotes.map(quoteRow).join('')}</div>` : `<div class="list"><div class="empty-line">Asnjë ofertë</div></div>`, 'new-quote', { customer: id });
@@ -520,6 +540,7 @@ function viewJobs(q) {
   currentList = listFn;
   return {
     title: 'Punët', tab: 'jobs', fab: 'new-job',
+    actions: [{ icon: 'calendar', action: 'go', to: '#/agenda', label: 'Agjenda e javës' }, { icon: 'repeat', action: 'go', to: '#/services', label: 'Servise periodike' }],
     body: chips('jobs', f, [['active', 'Aktive'], ['done', 'Mbyllura'], ['all', 'Të gjitha']])
       + (S.jobs.length ? searchBox('Kërko punë, klient, makineri…') : '') + `<div id="list">${listFn('')}</div>`,
   };
@@ -554,7 +575,8 @@ function viewJob(id) {
   ].filter(([, v]) => v);
   if (info.length) body += `<div class="card info" style="margin-top:16px">${info.map(([k, v, raw]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${raw ? v : esc(v)}</div></div>`).join('')}</div>`;
 
-  body += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="job-report" data-id="${id}">${icon('doc')} Raport ndërhyrjeje</button></div>`;
+  body += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="job-report" data-id="${id}">${icon('doc')} Raport ndërhyrjeje</button>
+    <button class="btn" data-action="proforma" data-kind="job" data-id="${id}">${icon('wallet')} Proformë${j.proformaNo ? ' ' + esc(j.proformaNo) : ''}</button></div>`;
   const remaining = Math.max(0, price - paid);
   body += `<div class="section"><div class="section-head"><h2>Pagesa</h2><button class="link" data-action="new-payment" data-job="${id}">${icon('plus')} Shto pagesë</button></div>
     <div class="card"><div class="money-grid">
@@ -562,6 +584,11 @@ function viewJob(id) {
       <div><span>Paguar</span><b style="color:var(--ok)">${money(paid)}</b></div>
       <div><span>Mbetur</span><b style="color:${remaining > 0 ? 'var(--warn)' : 'inherit'}">${price ? money(remaining) : '—'}</b></div>
     </div></div>
+    ${(() => { const cost = jobCost(j), pr = r2(price - cost); return `<div class="card" style="margin-top:8px"><div class="money-grid">
+      <div><span>Shpenzime</span><b style="color:${cost ? 'var(--bad)' : 'inherit'}">${money(cost)}</b></div>
+      <div><span>Fitimi</span><b style="color:${!price ? 'inherit' : pr < 0 ? 'var(--bad)' : 'var(--ok)'}">${price ? money(pr) : '—'}</b></div>
+      <div><span>Marzhi</span><b>${price ? Math.round(pr / price * 100) + '%' : '—'}</b></div></div>
+      <div style="text-align:center;padding:0 0 10px"><button class="link" data-action="new-expense" data-job="${id}">${icon('plus')} Shto shpenzim për këtë punë</button></div></div>`; })()}
     ${pays.length ? `<div class="list" style="margin-top:8px">${pays.map(paymentRow).join('')}</div>` : ''}</div>`;
 
   body += `<div class="danger-zone"><button class="btn danger" data-action="delete-job" data-id="${id}">${icon('trash')} Fshi punën</button></div>`;
@@ -645,6 +672,7 @@ function viewQuote(id) {
     <button class="btn wa" data-action="quote-whatsapp" data-id="${id}">${icon('whatsapp')} WhatsApp</button>
     <button class="btn primary" data-action="quote-share" data-id="${id}">${icon('share')} Ndaj PDF</button>
     ${NATIVE ? '' : `<button class="btn" data-action="quote-download" data-id="${id}">${icon('download')} Shkarko PDF</button>`}</div>
+    <div class="btn-row"><button class="btn" data-action="proforma" data-kind="quote" data-id="${id}">${icon('wallet')} Faturë proforma${q.proformaNo ? ' ' + esc(q.proformaNo) : ''}</button></div>
     ${c && !c.phone ? `<div class="muted" style="margin-top:6px;font-size:13px">Klienti nuk ka numër telefoni — WhatsApp do të të kërkojë të zgjedhësh bisedën.</div>` : ''}`;
 
   body += `<div class="section" style="margin-top:16px"><div class="seg">${Object.entries(QUOTE_STATUS).map(([k, s]) =>
@@ -707,6 +735,16 @@ function viewSettings() {
       <div class="info-row"><div class="k">Artikuj</div><div class="v">${(s.catalog || []).length ? pl(s.catalog.length, 'artikull', 'artikuj') + ' me çmime' : '<span class="muted">Bosh — shto artikujt që shet shpesh</span>'}</div></div>
     </div><div class="btn-row"><button class="btn" data-action="go" data-to="#/catalog">${icon('list')} Hap katalogun</button></div>`);
 
+  body += section('Siguria', `<div class="card info">
+      <div class="info-row"><div class="k">PIN</div><div class="v">${s.pinHash ? '<span style="color:var(--ok)">Aktiv</span> — kyçet pas 1 minute jashtë app-it' : '<span class="muted">Joaktiv</span>'}</div></div>
+      ${s.pinHash && NATIVE ? `<div class="info-row"><div class="k">Gjurmë gishti</div><div class="v">${s.pinBio ? '<span style="color:var(--ok)">Aktive</span>' : '<span class="muted">Joaktive</span>'}</div></div>` : ''}
+    </div><div class="btn-row">${s.pinHash ? `<button class="btn" data-action="pin-set">${icon('lock')} Ndrysho PIN</button><button class="btn" data-action="pin-remove">Hiq PIN</button>
+      ${NATIVE ? `<button class="btn" data-action="pin-bio">${icon('fingerprint')} ${s.pinBio ? 'Çaktivizo gjurmën' : 'Gjurmë gishti'}</button>` : ''}` : `<button class="btn primary" data-action="pin-set">${icon('lock')} Vendos PIN</button>`}</div>
+    ${s.pinHash ? '<div class="muted" style="margin-top:6px">Nëse e harron PIN-in, rikthimi bëhet vetëm duke riinstaluar app-in dhe duke rikthyer backup-in nga Documents/Atlas.</div>' : ''}`);
+
+  body += section('Eksport për kontabilistin', `<div class="card pad"><div class="muted">Arkëtimet dhe shpenzimet e një muaji ose viti në një skedar që hapet në Excel.</div>
+    <div class="btn-row"><button class="btn" data-action="export">${icon('download')} Eksporto CSV</button></div></div>`);
+
   body += section('WhatsApp për punë', `<div class="card info">
       <div class="info-row"><div class="k">Dërgo me</div><div class="v">${s.waApp === 'ask' ? 'Pyet çdo herë' : s.waApp === 'com.whatsapp.w4b' ? 'WhatsApp Business' : s.waApp === 'com.whatsapp' ? 'WhatsApp' : s.waApp ? esc(s.waApp) : '<span class="muted">Pa zgjedhur — pyet herën e parë</span>'}</div></div>
     </div><div class="btn-row"><button class="btn" data-action="wa-app">${icon('whatsapp')} Ndrysho</button></div>`);
@@ -726,6 +764,11 @@ function viewSettings() {
         ${NATIVE ? '' : `<button class="btn" data-action="backup-download">${icon('download')} Shkarko</button>`}
       </div>
       <div class="btn-row"><button class="btn" data-action="restore">${icon('upload')} Rikthe nga backup</button></div>
+      ${NATIVE ? `<div class="auto-bk"><b>Backup automatik</b> ${s.autoBackup === false ? '<span class="muted">— joaktiv</span>' : `— çdo ditë te <b>Documents/Atlas</b>, mbahen 2 kopjet e fundit.
+        ${s.autoBackupLast ? `<br>I fundit: ${esc(fmtDate(isoDate(new Date(s.autoBackupLast)), true))}` : ''}`}
+        ${s.autoBackupErr ? `<br><span style="color:var(--bad)">Gabim: ${esc(s.autoBackupErr)}</span>` : ''}
+        <div class="btn-row"><button class="btn sm" data-action="auto-backup-now">${icon('shield')} Bëj tani</button>
+        <button class="btn sm" data-action="auto-backup-toggle">${s.autoBackup === false ? 'Aktivizo' : 'Çaktivizo'}</button></div></div>` : ''}
       <div class="muted" style="margin-top:10px">"Ruaj / Dërgo" të lejon ta ruash në Google Drive, ta dërgosh në WhatsApp ose email. Rikthimi zëvendëson të gjitha të dhënat aktuale.</div>
     </div>`);
 
@@ -789,7 +832,7 @@ function fieldHtml(f, v) {
     const t = f.type === 'number' ? 'text' : (f.type || 'text');
     const mode = f.type === 'number' ? ' inputmode="decimal"' : f.type === 'tel' ? ' inputmode="tel"' : '';
     const shown = f.type === 'number' && val !== '' ? String(val).replace('.', ',') : val;
-    input = `<input id="${id}" name="${f.name}" type="${t}"${mode} value="${esc(shown)}" placeholder="${esc(f.placeholder || '')}" autocomplete="off"${f.type === 'text' || !f.type ? ' autocapitalize="sentences"' : ''}>`;
+    input = `<input id="${id}" name="${f.name}" type="${t}"${mode} value="${esc(shown)}" placeholder="${esc(f.placeholder || '')}" autocomplete="off"${f.type === 'text' || !f.type ? ' autocapitalize="sentences"' : ''}${f.list ? ` list="${id}_dl"` : ''}>${f.list ? `<datalist id="${id}_dl"></datalist>` : ''}`;
   }
   return `<div class="field" data-field="${f.name}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}</div>`;
 }
@@ -959,7 +1002,7 @@ function jobForm(j, preset = {}) {
       { name: 'price', label: `Çmimi për njësi (${S.settings.currency})`, type: 'number', placeholder: '0,00' },
       { name: 'hours', label: 'Orë pune', type: 'number', placeholder: '0', row: true },
       { name: 'km', label: 'Kilometra', type: 'number', placeholder: '0', hint: ' ' },
-      { name: 'machine', label: 'Makineria / pajisja', placeholder: 'p.sh. Siemens S7-1200, inverter GD20' },
+      { name: 'machine', label: 'Makineria / pajisja', placeholder: 'p.sh. Biesse Akron 1400', list: true, hint: 'Ruhet te makineritë e klientit, me historikun e ndërhyrjeve' },
       { name: 'address', label: 'Adresa e punës' },
       { name: 'description', label: 'Problemi / çfarë kërkoi klienti', type: 'textarea', placeholder: 'p.sh. Inverteri jep alarm OC1' },
       { name: 'workDone', label: 'Puna e kryer (del te raporti)', type: 'textarea', placeholder: 'p.sh. U zëvendësua moduli IGBT, u testua me ngarkesë' },
@@ -968,6 +1011,12 @@ function jobForm(j, preset = {}) {
     ],
     onChange: (form) => {
       const e = form.elements;
+      const dl = form.querySelector('#f_machine_dl');
+      const cid = e.customerId.value ? Number(e.customerId.value) : null;
+      if (dl && dl.dataset.cid !== String(cid)) {
+        dl.innerHTML = machinesOf(getC(cid)).map((m) => `<option value="${esc(m.name)}">`).join('');
+        dl.dataset.cid = String(cid);
+      }
       const hr = j && j.hourRate != null ? num(j.hourRate) : num(S.settings.hourRate);
       const kr = j && j.kmRate != null ? num(j.kmRate) : num(S.settings.kmRate);
       const parts = [];
@@ -988,7 +1037,10 @@ function jobForm(j, preset = {}) {
       if (obj.status === 'done' && !obj.doneDate) obj.doneDate = todayISO();
       if (obj.status !== 'done') obj.doneDate = '';
       if (!j && preset.quoteId) obj.quoteId = preset.quoteId;
+      if (!j && preset.serviceOf) obj.serviceOf = preset.serviceOf;
+      obj.machineId = obj.customerId && String(obj.machine || '').trim() ? await ensureMachine(obj.customerId, obj.machine) : '';
       const saved = await save('jobs', obj);
+      if (obj.status === 'done' && (!j || j.status !== 'done') && obj.serviceOf) await completeService(obj.serviceOf, obj.doneDate);
       const bill = obj.status === 'done' && (!j || j.status !== 'done') ? await autoBillJob(saved) : null;
       if (bill) toast(`Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
       else toast(j ? 'Puna u ruajt' : 'Puna u shtua');
@@ -1014,6 +1066,7 @@ async function setJobStatus(id, status) {
   j.status = status;
   j.doneDate = status === 'done' ? (j.doneDate || todayISO()) : '';
   await save('jobs', j);
+  if (status === 'done' && j.serviceOf) await completeService(j.serviceOf, j.doneDate);
   render();
   const bill = status === 'done' ? await autoBillJob(j) : null;
   if (bill) {
@@ -1046,7 +1099,8 @@ function paymentForm(p, preset = {}) {
     vals = { type: 'income', status: 'pending', date: todayISO(), dueDate: addDays(todayISO(), 15), method: 'cash', ...preset };
     if (preset.jobId) {
       const j = getJ(preset.jobId);
-      if (j) {
+      if (j && vals.type === 'expense') { vals.customerId = j.customerId ?? ''; vals.status = 'paid'; }
+      else if (j) {
         vals.customerId = j.customerId ?? '';
         vals.description = j.title;
         const rem = jobTotal(j) - jobBilled(j.id);
@@ -1725,7 +1779,7 @@ function openReport(id) {
 }
 async function sharePdf(blob, name, title) {
   if (NATIVE) { await nativeShareFile(blob, name, title); return; }
-  const file = new File([blob], name, { type: 'application/pdf' });
+  const file = new File([blob], name, { type: blob.type || 'application/pdf' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -1885,6 +1939,456 @@ function viewStats(q) {
   return { title: 'Pasqyra', back: '#/home', tab: 'home', body };
 }
 
+/* ═══════════════ Makineritë e klientit ═══════════════ */
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const normName = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function addMonths(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(y, m - 1 + Number(n), 1);
+  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  t.setDate(Math.min(d, last));
+  return isoDate(t);
+}
+const machinesOf = (c) => (c && Array.isArray(c.machines) ? c.machines : []);
+const findMachine = (cid, mid) => machinesOf(getC(cid)).find((m) => m.id === mid);
+function machineJobs(c, m) {
+  return S.jobs.filter((j) => j.customerId === c.id && (j.machineId === m.id || (!j.machineId && normName(j.machine) === normName(m.name))))
+    .sort((a, b) => (jobDoneDate(b) || '').localeCompare(jobDoneDate(a) || ''));
+}
+function allServices() {
+  const out = [];
+  for (const c of S.customers) for (const m of machinesOf(c)) if (num(m.svcMonths) > 0 && m.svcNext) out.push({ c, m });
+  return out.sort((a, b) => a.m.svcNext.localeCompare(b.m.svcNext));
+}
+function svcBadge(m) {
+  if (!m.svcNext) return '';
+  const d = daysBetween(todayISO(), m.svcNext);
+  if (d < 0) return badge(`Vonesë ${pl(-d, 'ditë', 'ditë')}`, 'bad');
+  if (d === 0) return badge('Sot', 'warn');
+  if (d <= 7) return badge(`Pas ${pl(d, 'dite', 'ditësh')}`, 'warn');
+  return badge(fmtDate(m.svcNext), 'neutral');
+}
+function machineRow(c, m, showClient) {
+  const n = machineJobs(c, m).length;
+  const sub = [showClient ? c.name : '', m.serial ? 'S/N ' + m.serial : '', pl(n, 'ndërhyrje', 'ndërhyrje'),
+    num(m.svcMonths) > 0 ? `servis çdo ${m.svcMonths} muaj` : ''].filter(Boolean).join(' · ');
+  return `<a class="row" href="#/machine/${c.id}/${m.id}"><div class="avatar sm">${icon('tool')}</div><div class="row-main"><div class="row-title">${esc(m.name)}</div><div class="row-sub">${esc(sub)}</div></div>
+    <div class="row-end">${num(m.svcMonths) > 0 ? svcBadge(m) : ''}</div></a>`;
+}
+function svcRow({ c, m }) {
+  return `<a class="row" href="#/machine/${c.id}/${m.id}"><div class="avatar sm">${icon('repeat')}</div><div class="row-main"><div class="row-title">${esc(m.name)}</div>
+    <div class="row-sub">${esc(c.name)} · ${esc(fmtDate(m.svcNext))} · çdo ${esc(m.svcMonths)} muaj</div></div><div class="row-end">${svcBadge(m)}</div></a>`;
+}
+async function ensureMachine(cid, name) {
+  const c = getC(cid);
+  if (!c || !String(name || '').trim()) return '';
+  c.machines = machinesOf(c);
+  let m = c.machines.find((x) => normName(x.name) === normName(name));
+  if (!m) { m = { id: uid(), name: String(name).trim(), serial: '', notes: '', svcMonths: 0, svcNext: '' }; c.machines.push(m); await save('customers', c); }
+  return m.id;
+}
+function viewMachine(cid, mid) {
+  const c = getC(cid);
+  const m = findMachine(cid, mid);
+  if (!c || !m) return notFound('Makineria', '#/customers');
+  const jobs = machineJobs(c, m);
+  const key = `${cid}:${mid}`;
+  let body = `<div class="title-block"><h2>${esc(m.name)}</h2><div class="sub"><a href="#/customer/${c.id}">${esc(c.name)}</a>${m.serial ? ' · S/N ' + esc(m.serial) : ''}</div></div>`;
+  if (m.notes) body += `<div class="card info" style="margin-top:12px"><div class="info-row"><div class="k">Shënime</div><div class="v">${esc(m.notes)}</div></div></div>`;
+
+  const plan = num(m.svcMonths) > 0;
+  body += section('Servis periodik', plan ? `<div class="card info">
+      <div class="info-row"><div class="k">Sa shpesh</div><div class="v">Çdo ${esc(m.svcMonths)} muaj</div></div>
+      <div class="info-row"><div class="k">I radhës</div><div class="v">${m.svcNext ? esc(fmtDate(m.svcNext, true)) + ' ' + svcBadge(m) : '—'}</div></div>
+      ${m.svcLast ? `<div class="info-row"><div class="k">I fundit</div><div class="v">${esc(fmtDate(m.svcLast, true))}</div></div>` : ''}
+      <div class="info-row"><div class="k">Njoftimi</div><div class="v">3 ditë para, në orën e njoftimeve</div></div>
+    </div><div class="btn-row"><button class="btn primary" data-action="svc-job" data-id="${key}">${icon('briefcase')} Krijo punën e servisit</button>
+      <button class="btn" data-action="svc-done" data-id="${key}">${icon('check')} Shëno të kryer sot</button></div>`
+    : `<div class="card pad"><div class="muted">Pa servis periodik. Vendos p.sh. "çdo 6 muaj" dhe Atlas të njofton 3 ditë para.</div>
+      <div class="btn-row"><button class="btn primary" data-action="edit-machine" data-id="${key}">${icon('repeat')} Vendos servis periodik</button></div></div>`);
+
+  body += `<div class="section"><div class="section-head"><h2>Historiku i ndërhyrjeve</h2><button class="link" data-action="machine-job" data-id="${key}">${icon('plus')} Punë e re</button></div>
+    ${jobs.length ? `<div class="list">${jobs.map((j) => {
+      const parts = String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean);
+      return `<a class="row" href="#/job/${j.id}"><div class="row-main"><div class="row-title">${esc(j.title)}</div>
+        <div class="row-sub">${esc(jobDoneDate(j) ? fmtDate(jobDoneDate(j), true) : 'Pa datë')} · ${esc(JOB_STATUS[j.status]?.label || '')}</div>
+        ${j.workDone ? `<div class="row-note">${esc(j.workDone.length > 110 ? j.workDone.slice(0, 110) + '…' : j.workDone)}</div>` : ''}
+        ${parts.length ? `<div class="row-note">Pjesë: ${esc(parts.join(', ').slice(0, 120))}</div>` : ''}</div></a>`;
+    }).join('')}</div>` : '<div class="list"><div class="empty-line">Ende pa ndërhyrje te kjo makineri</div></div>'}</div>`;
+  body += `<div class="danger-zone"><button class="btn danger" data-action="delete-machine" data-id="${key}">${icon('trash')} Fshi makinerinë</button></div>`;
+  return { title: 'Makineria', back: `#/customer/${cid}`, tab: 'customers', body, actions: [{ icon: 'edit', action: 'edit-machine', id: key, label: 'Ndrysho' }] };
+}
+function machineForm(cid, m) {
+  const fields = [];
+  if (!cid) fields.push({ name: 'customerId', label: 'Klienti', type: 'select', options: customerOptions(), required: true });
+  fields.push(
+    { name: 'name', label: 'Makineria / pajisja', required: true, placeholder: 'p.sh. Biesse Akron 1400' },
+    { name: 'serial', label: 'Nr. serial (opsional)' },
+    { name: 'svcMonths', label: 'Servis periodik çdo (muaj)', type: 'number', placeholder: 'p.sh. 6', row: true },
+    { name: 'svcNext', label: 'Servisi i radhës', type: 'date', hint: 'Bosh = pa servis' },
+    { name: 'notes', label: 'Shënime', type: 'textarea', rows: 2, placeholder: 'p.sh. PLC Siemens S7-300, inverter Bonfiglioli' },
+  );
+  openForm({
+    title: m ? 'Ndrysho makinerinë' : (cid ? 'Makineri e re' : 'Servis periodik i ri'),
+    values: m ? { ...m, svcMonths: num(m.svcMonths) || '' } : { svcMonths: cid ? '' : 6 },
+    fields,
+    onChange: (form) => {
+      const e = form.elements;
+      if (num(e.svcMonths.value) > 0 && !e.svcNext.value) e.svcNext.value = addMonths(todayISO(), num(e.svcMonths.value));
+    },
+    onSave: async (v) => {
+      const c = getC(cid || Number(v.customerId));
+      if (!c) { toast('Zgjidh klientin'); return false; }
+      c.machines = machinesOf(c);
+      if (c.machines.some((x) => x.id !== m?.id && normName(x.name) === normName(v.name))) { toast('Kjo makineri ekziston te ky klient'); return false; }
+      const months = num(v.svcMonths);
+      const obj = { ...(m || {}), id: m?.id || uid(), name: v.name.trim(), serial: v.serial || '', notes: v.notes || '',
+        svcMonths: months > 0 ? months : 0, svcNext: months > 0 ? (v.svcNext || addMonths(todayISO(), months)) : '' };
+      const i = c.machines.findIndex((x) => x.id === obj.id);
+      if (i >= 0) c.machines[i] = obj; else c.machines.push(obj);
+      // Punët e vjetra me emrin e vjetër ndjekin makinerinë
+      if (m && normName(m.name) !== normName(obj.name)) {
+        for (const j of S.jobs.filter((x) => x.customerId === c.id && (x.machineId === m.id || normName(x.machine) === normName(m.name)))) {
+          j.machine = obj.name; j.machineId = obj.id; await save('jobs', j);
+        }
+      }
+      await save('customers', c);
+      toast(m ? 'U ruajt' : 'Makineria u shtua');
+      return () => { if (m) render(); else location.hash = `#/machine/${c.id}/${obj.id}`; };
+    },
+  });
+}
+async function deleteMachine(cid, mid) {
+  const c = getC(cid);
+  const m = findMachine(cid, mid);
+  if (!c || !m) return;
+  const ok = await confirmDialog('Fshi makinerinë?', `"${m.name}" dhe plani i servisit do fshihen. Punët e kryera mbeten.`, 'Fshi', true);
+  if (!ok) return;
+  c.machines = machinesOf(c).filter((x) => x.id !== mid);
+  for (const j of S.jobs.filter((x) => x.machineId === mid)) { j.machineId = ''; await save('jobs', j); }
+  await save('customers', c);
+  location.replace(`#/customer/${cid}`);
+  toast('Makineria u fshi');
+}
+async function completeService(key, date) {
+  const [cid, mid] = String(key).split(':');
+  const c = getC(Number(cid));
+  const m = findMachine(Number(cid), mid);
+  if (!c || !m || !(num(m.svcMonths) > 0)) return null;
+  const when = date || todayISO();
+  if (m.svcLast === when && m.svcNext === addMonths(when, m.svcMonths)) return null; // tashmë e shënuar
+  const prev = { svcNext: m.svcNext, svcLast: m.svcLast };
+  m.svcLast = when;
+  m.svcNext = addMonths(m.svcLast, m.svcMonths);
+  await save('customers', c);
+  return { c, m, prev };
+}
+function serviceJob(key) {
+  const [cid, mid] = key.split(':');
+  const m = findMachine(Number(cid), mid);
+  if (!m) return;
+  const t = todayISO();
+  jobForm(null, { customerId: Number(cid), machine: m.name, machineId: m.id, serviceOf: key, title: `Servis periodik – ${m.name}`, date: m.svcNext && m.svcNext > t ? m.svcNext : t });
+}
+async function serviceDoneNow(key) {
+  const r = await completeService(key, todayISO());
+  if (!r) return;
+  render();
+  toast(`Servisi u shënua · i radhës ${fmtDate(r.m.svcNext)}`, 'Zhbëj', async () => { Object.assign(r.m, r.prev); await save('customers', r.c); render(); });
+}
+function viewServices() {
+  const all = allServices();
+  const t = todayISO();
+  const late = all.filter((x) => x.m.svcNext < t);
+  const soon = all.filter((x) => x.m.svcNext >= t && daysBetween(t, x.m.svcNext) <= 30);
+  const later = all.filter((x) => daysBetween(t, x.m.svcNext) > 30);
+  let body = '';
+  if (!all.length) {
+    body = emptyState('repeat', 'Asnjë servis periodik', 'Shto makinerinë e klientit dhe sa shpesh i bëhet servis. Atlas të njofton 3 ditë para.', 'new-service', 'Servis i ri');
+  } else {
+    body += `<div class="notice info">${icon('bell')}<div class="grow">Njoftimi vjen <b>3 ditë para</b> çdo servisi, në orën ${esc(S.settings.notifHour || '08:00')}.</div></div>`;
+    if (late.length) body += section('Me vonesë', `<div class="list">${late.map(svcRow).join('')}</div>`);
+    if (soon.length) body += section('30 ditët e ardhshme', `<div class="list">${soon.map(svcRow).join('')}</div>`);
+    if (later.length) body += section('Më vonë', `<div class="list">${later.map(svcRow).join('')}</div>`);
+  }
+  return { title: 'Servise periodike', back: '#/jobs', tab: 'jobs', fab: 'new-service', body };
+}
+
+/* ═══════════════ Fitimi për punë ═══════════════ */
+const jobCost = (j) => r2(sum(S.payments.filter((p) => p.jobId === j.id && !isIncome(p)), 'amount'));
+
+/* ═══════════════ Faturë proforma ═══════════════ */
+async function takeProformaNo() {
+  const s = S.settings;
+  const n = Math.max(1, Math.floor(num(s.proformaNext) || 1));
+  s.proformaNext = n + 1;
+  await saveSettings();
+  return `${s.proformaPrefix || 'PF'}-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`;
+}
+function proformaData(kind, obj) {
+  if (kind === 'quote') {
+    return { title: obj.title || '', customerId: obj.customerId, lines: (obj.items || []).filter((i) => i.desc || num(i.price)),
+      vat: obj.vat, discount: obj.discount, paid: quotePay(obj).paid };
+  }
+  const q = obj.quoteId ? getQ(obj.quoteId) : null;
+  if (q) return { ...proformaData('quote', q), title: obj.title, paid: jobPaid(obj.id) };
+  const lines = [];
+  if (num(obj.price)) lines.push({ desc: obj.title + (obj.machine && !normName(obj.title).includes(normName(obj.machine)) ? ` – ${obj.machine}` : ''), qty: jobQty(obj), unit: obj.unit || 'copë', price: num(obj.price) });
+  if (num(obj.hours) && jobHourRate(obj)) lines.push({ desc: 'Orë pune', qty: num(obj.hours), unit: 'orë', price: jobHourRate(obj) });
+  if (num(obj.km) && jobKmRate(obj)) lines.push({ desc: 'Transport', qty: num(obj.km), unit: 'km', price: jobKmRate(obj) });
+  return { title: obj.title, customerId: obj.customerId, lines, vat: 0, discount: 0, paid: jobPaid(obj.id) };
+}
+async function openProforma(kind, id) {
+  const obj = kind === 'quote' ? getQ(id) : getJ(id);
+  if (!obj) return;
+  if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
+  const d = proformaData(kind, obj);
+  if (!d.lines.length) { toast('Vendos çmimin te puna që të dalë proforma'); return; }
+  if (!obj.proformaNo) { obj.proformaNo = await takeProformaNo(); obj.proformaDate = todayISO(); await save(kind === 'quote' ? 'quotes' : 'jobs', obj); }
+  const make = () => buildProformaPdf({ ...d, no: obj.proformaNo, date: obj.proformaDate || todayISO() });
+  const total = make().total;
+  const c = getC(d.customerId);
+  const name = `Proforma_${obj.proformaNo}.pdf`;
+  const rest = Math.max(0, r2(total - num(d.paid)));
+  const head = `<b>Faturë proforma ${esc(obj.proformaNo)}</b><span class="amount">${money(total)}</span>
+    <div class="muted" style="margin-top:4px">${c ? esc(c.name) : 'Pa klient'}${d.paid > 0 ? ` · për t'u paguar ${money(rest)}` : ''}</div>`;
+  const note = `<div class="muted" style="font-size:13px;padding:4px 0 8px">Dokument informues për pagesën, jo faturë tatimore.${S.settings.bankInfo ? '' : '<br><span style="color:var(--warn)">Shto të dhënat bankare te Cilësime → Profili dhe firma, që të dalin te proforma.</span>'}</div>`;
+  const items = [];
+  if (c?.phone) items.push({ icon: 'whatsapp', label: 'Dërgo në WhatsApp të klientit', run: () => {
+    const firm = S.settings.companyName ? `\n${S.settings.companyName}` : '';
+    sendPdfWhatsApp(make().blob, name, waNumber(c.phone), `Përshëndetje${c.contact ? ' ' + c.contact : ''},\nju dërgoj faturën proforma ${obj.proformaNo}${d.title ? ' për "' + d.title + '"' : ''}.\nTotali: ${money(total)}${d.paid > 0 ? `\nPër t'u paguar: ${money(rest)}` : ''}${firm}`, 'Proforma');
+  } });
+  items.push({ icon: 'share', label: 'Ndaj PDF', run: () => sharePdf(make().blob, name, 'Proforma') });
+  if (!NATIVE) items.push({ icon: 'download', label: 'Shkarko PDF', run: () => { downloadBlob(make().blob, name); toast('PDF u shkarkua'); } });
+  actionSheet(head, note, items);
+}
+
+/* ═══════════════ Agjenda e javës ═══════════════ */
+function viewAgenda(q) {
+  const off = Number(q.w) || 0;
+  const s0 = new Date(); s0.setHours(0, 0, 0, 0);
+  s0.setDate(s0.getDate() - ((s0.getDay() + 6) % 7) + off * 7);
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(s0); d.setDate(s0.getDate() + i); return d; });
+  const t = todayISO();
+  const svcs = allServices();
+  const e = days[6];
+  const label = s0.getMonth() === e.getMonth() ? `${s0.getDate()} – ${e.getDate()} ${MONTHS[e.getMonth()]}` : `${s0.getDate()} ${MONTHS_SHORT[s0.getMonth()]} – ${e.getDate()} ${MONTHS_SHORT[e.getMonth()]}`;
+  let nJ = 0, nS = 0, nP = 0;
+  let blocks = '';
+  for (const d of days) {
+    const iso = isoDate(d);
+    const jobs = S.jobs.filter((j) => j.date === iso && j.status !== 'cancelled').sort(jobSort);
+    const sv = svcs.filter((x) => x.m.svcNext === iso);
+    const pays = S.payments.filter((p) => dueOf(p) > 0 && p.dueDate === iso);
+    nJ += jobs.length; nS += sv.length; nP += pays.length;
+    const items = [...jobs.map(jobRow), ...sv.map(svcRow), ...pays.map(paymentRow)].join('');
+    blocks += `<div class="ag-day${iso === t ? ' today' : ''}${iso < t ? ' past' : ''}"><div class="ag-head"><b>${esc(DAYS[d.getDay()].replace(/^e /, '').replace(/^./, (x) => x.toUpperCase()))}</b>
+      <span>${d.getDate()} ${esc(MONTHS_SHORT[d.getMonth()])}${iso === t ? ' · sot' : ''}</span></div>
+      ${items ? `<div class="list">${items}</div>` : '<div class="ag-empty">—</div>'}</div>`;
+  }
+  const body = `<div class="year-nav">
+      <button class="icon-btn" data-action="agenda-week" data-w="${off - 1}" aria-label="Java e kaluar">${icon('back')}</button>
+      <b style="font-size:16px;min-width:150px">${esc(label)}</b>
+      <button class="icon-btn flip" data-action="agenda-week" data-w="${off + 1}" aria-label="Java tjetër">${icon('back')}</button></div>
+    <div class="muted" style="text-align:center;margin:-4px 0 12px">${pl(nJ, 'punë', 'punë')} · ${pl(nS, 'servis', 'servise')} · ${pl(nP, 'afat pagese', 'afate pagesash')}
+      ${off ? ' · <a href="#" data-action="agenda-week" data-w="0">Kjo javë</a>' : ''}</div>${blocks}`;
+  return { title: 'Agjenda', back: '#/jobs', tab: 'jobs', fab: 'new-job', body };
+}
+
+/* ═══════════════ Kërkim i përgjithshëm ═══════════════ */
+function viewSearch() {
+  const listFn = (term) => {
+    term = (term || '').toLowerCase().trim();
+    if (term.length < 2) return `<div class="list"><div class="empty-line">Shkruaj të paktën 2 shkronja: klient, punë, makineri, ofertë, pagesë, artikull…</div></div>`;
+    const grp = (title, rows, fn) => rows.length ? section(`${title} (${rows.length})`, `<div class="list">${rows.slice(0, 8).map(fn).join('')}</div>`) : '';
+    const machines = [];
+    for (const c of S.customers) for (const m of machinesOf(c)) if (match(term, m.name, m.serial, m.notes)) machines.push({ c, m });
+    const out = [
+      grp('Klientë', S.customers.filter((c) => match(term, c.name, c.contact, c.phone, c.email, c.address, c.nipt)), customerRow),
+      grp('Makineri', machines, (x) => machineRow(x.c, x.m, true)),
+      grp('Punë', S.jobs.filter((j) => match(term, j.title, cName(j.customerId), j.machine, j.description, j.workDone, j.parts, j.address)).sort(jobSort), jobRow),
+      grp('Oferta', S.quotes.filter((q) => match(term, q.number, q.title, cName(q.customerId), q.proformaNo, (q.items || []).map((i) => i.desc).join(' '))), quoteRow),
+      grp('Pagesa', S.payments.filter((p) => match(term, p.description, cName(p.customerId), p.notes, EXP_CATS[p.category])).sort(paymentSort), paymentRow),
+      grp('Katalog', (S.settings.catalog || []).filter((x) => match(term, x.name)), (x) => `<a class="row" href="#/catalog"><div class="row-main"><div class="row-title">${esc(x.name)}</div><div class="row-sub">${esc(x.unit || 'copë')}</div></div><div class="row-end"><span class="amount">${money(x.price)}</span></div></a>`),
+    ].join('');
+    return out || '<div class="list"><div class="empty-line">Asnjë rezultat</div></div>';
+  };
+  currentList = listFn;
+  setTimeout(() => $('#app [data-search]')?.focus(), 60);
+  return { title: 'Kërko', back: '#/home', tab: 'home', body: searchBox('Kërko në gjithë Atlas…') + `<div id="list">${listFn('')}</div>` };
+}
+
+/* ═══════════════ Eksport për kontabilistin (CSV / Excel) ═══════════════ */
+function exportForm() {
+  const now = new Date();
+  const opts = [];
+  for (let i = 0; i < 18; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    opts.push([`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, `${MONTHS[d.getMonth()].replace(/^./, (x) => x.toUpperCase())} ${d.getFullYear()}`]);
+    if (i === 1) { opts.push([String(now.getFullYear()), `Gjithë viti ${now.getFullYear()}`]); opts.push([String(now.getFullYear() - 1), `Gjithë viti ${now.getFullYear() - 1}`]); }
+  }
+  openForm({
+    title: 'Eksport për kontabilistin',
+    values: { period: opts[1][0] },
+    fields: [{ name: 'period', label: 'Periudha', type: 'select', options: opts, hint: 'Skedar CSV që hapet në Excel: arkëtimet dhe shpenzimet e periudhës.' }],
+    onSave: (v) => () => exportCsv(v.period),
+  });
+}
+function exportCsv(period) {
+  const q = (x) => { x = String(x ?? ''); return /[;"\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+  const n2 = (v) => (Math.round(num(v) * 100) / 100).toFixed(2).replace('.', ',');
+  const methods = { cash: 'Cash', bank: 'Bankë', other: 'Tjetër' };
+  const rows = [];
+  for (const p of S.payments) {
+    const c = getC(p.customerId);
+    const desc = p.description || getJ(p.jobId)?.title || '';
+    if (isIncome(p)) {
+      for (const x of payList(p)) if ((x.date || '').startsWith(period)) rows.push({ d: x.date, t: 'Arkëtim', c: c?.name, nipt: c?.nipt, desc, cat: '', m: methods[p.method] || '', inc: num(x.amount), exp: 0 });
+    } else if ((p.date || '').startsWith(period)) {
+      rows.push({ d: p.date, t: 'Shpenzim', c: c?.name, nipt: c?.nipt, desc, cat: EXP_CATS[p.category] || '', m: methods[p.method] || '', inc: 0, exp: num(p.amount) });
+    }
+  }
+  if (!rows.length) { toast('Nuk ka lëvizje në këtë periudhë'); return; }
+  rows.sort((a, b) => a.d.localeCompare(b.d));
+  const ti = r2(sum(rows, 'inc')), te = r2(sum(rows, 'exp'));
+  const cur = S.settings.currency;
+  const lines = [['Data', 'Lloji', 'Klienti', 'NIPT', 'Përshkrimi', 'Kategoria', 'Mënyra', `Hyrje (${cur})`, `Dalje (${cur})`].join(';')];
+  for (const r of rows) lines.push([fmtDateNum(r.d), r.t, r.c, r.nipt, r.desc, r.cat, r.m, r.inc ? n2(r.inc) : '', r.exp ? n2(r.exp) : ''].map(q).join(';'));
+  lines.push('');
+  lines.push(['', '', '', '', '', '', 'Totali', n2(ti), n2(te)].join(';'));
+  lines.push(['', '', '', '', '', '', 'Diferenca', n2(ti - te), ''].join(';'));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
+  sharePdf(blob, `Atlas_${period}${S.settings.companyName ? '_' + S.settings.companyName.replace(/[^\p{L}\p{N}]+/gu, '_') : ''}.csv`, 'Eksport për kontabilistin');
+}
+
+/* ═══════════════ Siguria: PIN dhe gjurmë gishti ═══════════════ */
+let lockOpen = false, hiddenAt = 0, pinFails = 0, pinWaitUntil = 0;
+async function sha256(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const pinHashOf = (pin) => sha256('atlas-pin:' + pin);
+const Bio = () => window.Capacitor?.Plugins?.AtlasBiometric;
+async function bioAvailable() { try { return NATIVE && Bio() ? !!(await Bio().isAvailable()).available : false; } catch (e) { return false; } }
+/* Tastiera e PIN-it (4 shifra). onPin(pin) → true ose mesazh gabimi. */
+function pinPad(opts) {
+  return new Promise((resolve) => {
+    const el = document.createElement('div');
+    el.className = 'lock';
+    let pin = '';
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', opts.bio ? 'bio' : '', '0', 'del'];
+    el.innerHTML = `<div class="lock-box"><img class="lock-logo" src="icon-192.png" alt=""><h2>${esc(opts.title)}</h2><p class="lock-sub">${esc(opts.sub || '')}</p>
+      <div class="dots"><i></i><i></i><i></i><i></i></div><p class="lock-err">&nbsp;</p>
+      <div class="keys">${keys.map((k) => (k === '' ? '<span></span>' : `<button type="button" data-k="${k}" aria-label="${k === 'del' ? 'Fshi' : k === 'bio' ? 'Gjurmë gishti' : k}">${k === 'del' ? icon('back') : k === 'bio' ? icon('fingerprint') : k}</button>`)).join('')}</div>
+      ${opts.cancel ? '<button type="button" class="lock-cancel" data-k="cancel">Anulo</button>' : ''}</div>`;
+    const dots = () => el.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < pin.length));
+    const err = (m) => {
+      el.querySelector('.lock-err').innerHTML = m ? esc(m) : '&nbsp;';
+      if (m) { const b = el.querySelector('.dots'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); }
+    };
+    const close = (v) => { el.remove(); resolve(v); };
+    const tryBio = async () => { try { const r = await Bio().authenticate({ title: 'Atlas' }); if (r.success) close('bio'); } catch (e) { /* përdor PIN */ } };
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-k]');
+      if (!b) return;
+      const k = b.dataset.k;
+      if (k === 'cancel') return close(null);
+      if (k === 'bio') return tryBio();
+      if (k === 'del') { pin = pin.slice(0, -1); dots(); return; }
+      if (pin.length >= 4) return;
+      if (Date.now() < pinWaitUntil) { err(`Prit ${Math.ceil((pinWaitUntil - Date.now()) / 1000)} sekonda`); return; }
+      pin += k; dots(); err('');
+      if (pin.length === 4) {
+        const r = await opts.onPin(pin);
+        if (r === true) close(pin);
+        else { err(r); setTimeout(() => { pin = ''; dots(); }, 300); }
+      }
+    });
+    document.body.appendChild(el);
+    if (opts.bio && opts.autoBio) setTimeout(tryBio, 350);
+  });
+}
+async function lockApp() {
+  if (lockOpen || !S.settings.pinHash) return;
+  lockOpen = true;
+  const bio = !!S.settings.pinBio && await bioAvailable();
+  await pinPad({ title: 'Atlas', sub: 'Shkruaj PIN-in', bio, autoBio: bio, onPin: async (p) => {
+    if (await pinHashOf(p) === S.settings.pinHash) { pinFails = 0; return true; }
+    if (++pinFails >= 5) { pinFails = 0; pinWaitUntil = Date.now() + 30000; return 'Shumë tentativa. Prit 30 sekonda.'; }
+    return 'PIN i gabuar';
+  } });
+  lockOpen = false;
+}
+async function verifyPin(sub) {
+  return !!(await pinPad({ title: 'Konfirmo', sub, cancel: true, onPin: async (p) => (await pinHashOf(p) === S.settings.pinHash ? true : 'PIN i gabuar') }));
+}
+async function setPin() {
+  if (S.settings.pinHash && !(await verifyPin('Shkruaj PIN-in aktual'))) return;
+  const p1 = await pinPad({ title: 'PIN i ri', sub: 'Zgjidh 4 shifra', cancel: true, onPin: async () => true });
+  if (!p1) return;
+  const p2 = await pinPad({ title: 'Përsërit PIN-in', sub: 'Shkruaj të njëjtat 4 shifra', cancel: true, onPin: async (p) => (p === p1 ? true : 'Nuk përputhen. Provo përsëri.') });
+  if (!p2) return;
+  S.settings.pinHash = await pinHashOf(p1);
+  await saveSettings(); render();
+  toast('PIN u vendos. Atlas kyçet kur e lë për më shumë se 1 minutë.');
+}
+async function removePin() {
+  if (!(await verifyPin('Shkruaj PIN-in për ta hequr'))) return;
+  S.settings.pinHash = ''; S.settings.pinBio = false;
+  await saveSettings(); render(); toast('PIN u hoq');
+}
+async function toggleBio() {
+  if (S.settings.pinBio) { S.settings.pinBio = false; await saveSettings(); render(); toast('Gjurma u çaktivizua'); return; }
+  if (!(await bioAvailable())) { toast('Telefoni nuk ka gjurmë gishti të regjistruar'); return; }
+  const r = await Bio().authenticate({ title: 'Aktivizo gjurmën' });
+  if (!r.success) return;
+  S.settings.pinBio = true; await saveSettings(); render(); toast('Gjurma u aktivizua');
+}
+
+/* ═══════════════ Backup automatik (Documents/Atlas, 2 kopjet e fundit) ═══════════════ */
+let autoBackupBusy = false;
+async function autoBackup(force) {
+  const FS = window.Capacitor?.Plugins?.Filesystem;
+  if (!NATIVE || !FS || autoBackupBusy || S.settings.autoBackup === false) return false;
+  if (!force && Date.now() - num(S.settings.autoBackupLast) < 20 * 3600e3) return false;
+  autoBackupBusy = true;
+  try {
+    await FS.writeFile({ path: `Atlas/atlas-auto-${todayISO()}.json`, data: JSON.stringify(backupData()), directory: 'DOCUMENTS', encoding: 'utf8', recursive: true });
+    try {
+      const r = await FS.readdir({ path: 'Atlas', directory: 'DOCUMENTS' });
+      const files = (r.files || []).map((f) => (typeof f === 'string' ? f : f.name)).filter((n) => /^atlas-auto-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().reverse();
+      for (const old of files.slice(2)) await FS.deleteFile({ path: `Atlas/${old}`, directory: 'DOCUMENTS' });
+    } catch (e) { console.warn('pastrimi i backup-eve', e); }
+    S.settings.autoBackupLast = Date.now();
+    S.settings.lastBackup = Date.now();
+    S.settings.autoBackupErr = '';
+    await saveSettings();
+    return true;
+  } catch (e) {
+    S.settings.autoBackupErr = String(e?.message || e);
+    await saveSettings();
+    return false;
+  } finally { autoBackupBusy = false; }
+}
+
+/* ═══════════════ Widget-i i ekranit kryesor ═══════════════ */
+async function updateWidget() {
+  const W = window.Capacitor?.Plugins?.AtlasWidget;
+  if (!NATIVE || !W) return;
+  const open = S.payments.filter((p) => dueOf(p) > 0);
+  const svcs = allServices();
+  const days = {};
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(todayISO(), i);
+    const jobs = S.jobs.filter((j) => isActiveJob(j) && j.date === day).sort(jobSort);
+    const sv = svcs.filter((x) => x.m.svcNext === day);
+    const late = S.jobs.filter((j) => isActiveJob(j) && j.date && j.date < day).length;
+    const items = [...jobs.map((j) => j.title + (j.customerId ? ' – ' + cName(j.customerId) : '')), ...sv.map((x) => `Servis: ${x.m.name} – ${x.c.name}`)];
+    days[day] = { label: (items.length ? `Sot: ${pl(items.length, 'punë', 'punë')}` : 'Sot: asnjë punë') + (late ? ` · ${late} pa mbyllur` : ''), items: items.slice(0, 3) };
+  }
+  await W.update({ json: JSON.stringify({ due: money(r2(sum(open, dueOf))), overdue: S.payments.filter(isOverdue).length, dueSub: pl(open.length, 'pagesë', 'pagesa'), days }) });
+}
+
 /* ═══════════════ Cilësimet: forma ═══════════════ */
 function companyForm() {
   const s = S.settings;
@@ -1898,6 +2402,7 @@ function companyForm() {
       { name: 'companyPhone', label: 'Telefoni', type: 'tel', row: true },
       { name: 'companyEmail', label: 'Email', type: 'email' },
       { name: 'companyNipt', label: 'NIPT' },
+      { name: 'bankInfo', label: 'Të dhënat bankare (dalin te proforma)', type: 'textarea', rows: 3, placeholder: 'Banka: …\nIBAN: AL…\nMbajtësi: …' },
     ],
     onSave: async (v) => { Object.assign(S.settings, v); await saveSettings(); toast('U ruajt'); return render; },
   });
@@ -1937,8 +2442,16 @@ function digestFor(day) {
   if (late.length) lines.push(`Pa mbyllur: ${pl(late.length, 'punë', 'punë')} me datë të kaluar`);
   if (dueToday.length) lines.push(`Skadon sot: ${pl(dueToday.length, 'pagesë', 'pagesa')} · ${money(sum(dueToday, dueOf))}`);
   if (overdue.length) lines.push(`Me vonesë: ${pl(overdue.length, 'pagesë', 'pagesa')} · ${money(sum(overdue, dueOf))}`);
+  const svc = allServices();
+  const svc3 = svc.filter((x) => x.m.svcNext === addDays(day, 3));
+  const svcDay = svc.filter((x) => x.m.svcNext === day);
+  const svcLate = svc.filter((x) => x.m.svcNext < day);
+  const nm = (arr) => arr.slice(0, 3).map((x) => `${x.m.name} (${x.c.name})`).join(', ') + (arr.length > 3 ? '…' : '');
+  if (svc3.length) lines.unshift(`Servis pas 3 ditësh: ${nm(svc3)}`);
+  if (svcDay.length) lines.unshift(`Servis sot: ${nm(svcDay)}`);
+  if (svcLate.length) lines.push(`Servise të vonuara: ${svcLate.length}`);
   if (!lines.length) return null;
-  const title = dueToday.length || overdue.length ? 'Atlas · Afate pagesash dhe punë' : 'Atlas · Punët e tua';
+  const title = svc3.length || svcDay.length ? 'Atlas · Servis periodik' : dueToday.length || overdue.length ? 'Atlas · Afate pagesash dhe punë' : 'Atlas · Punët e tua';
   return { title, body: lines.join('\n') };
 }
 
@@ -1954,7 +2467,10 @@ let digestTimer = null;
 function queueDigest() {
   if (!NATIVE) return;
   clearTimeout(digestTimer);
-  digestTimer = setTimeout(() => scheduleDigest().catch((e) => console.warn('njoftime', e)), 800);
+  digestTimer = setTimeout(() => {
+    scheduleDigest().catch((e) => console.warn('njoftime', e));
+    updateWidget().catch((e) => console.warn('widget', e));
+  }, 800);
 }
 /* Fshin njoftimet e vjetra dhe planifikon 14 ditët e ardhshme me të dhënat aktuale.
    Thirret sa herë ndryshon diçka, ndaj njoftimi është gjithmonë i përditësuar. */
@@ -2117,6 +2633,22 @@ const ACTIONS = {
   'quote-payment': (el) => quotePaymentForm(+el.dataset.id),
   'statement': (el) => openStatement(+el.dataset.id),
   'wa-app': () => setWaApp(),
+  'new-machine': (el) => machineForm(+el.dataset.id, null),
+  'edit-machine': (el) => { const [c, m] = el.dataset.id.split(':'); machineForm(+c, findMachine(+c, m)); },
+  'delete-machine': (el) => { const [c, m] = el.dataset.id.split(':'); return deleteMachine(+c, m); },
+  'machine-job': (el) => { const [c, mid] = el.dataset.id.split(':'); const m = findMachine(+c, mid); jobForm(null, { customerId: +c, machine: m?.name || '', machineId: mid }); },
+  'svc-job': (el) => serviceJob(el.dataset.id),
+  'svc-done': (el) => serviceDoneNow(el.dataset.id),
+  'new-service': () => (S.customers.length ? machineForm(null, null) : toast('Shto fillimisht një klient')),
+  'new-expense': (el) => paymentForm(null, { type: 'expense', jobId: +el.dataset.job, category: 'parts' }),
+  'proforma': (el) => openProforma(el.dataset.kind, +el.dataset.id),
+  'agenda-week': (el) => location.replace(`#/agenda${+el.dataset.w ? '?w=' + el.dataset.w : ''}`),
+  'export': () => exportForm(),
+  'pin-set': () => setPin(),
+  'pin-remove': () => removePin(),
+  'pin-bio': () => toggleBio(),
+  'auto-backup-now': async () => { const ok = await autoBackup(true); render(); toast(ok ? 'Backup u ruajt te Documents/Atlas' : 'Backup dështoi — shih gabimin'); },
+  'auto-backup-toggle': async () => { S.settings.autoBackup = S.settings.autoBackup === false; await saveSettings(); render(); if (S.settings.autoBackup) autoBackup(true); },
   'wa-chat': (el) => { const c = getC(+el.dataset.id); if (c) sendWhatsAppText(waNumber(c.phone), ''); },
   'job-report': (el) => openReport(+el.dataset.id),
   'cat-new': () => catalogForm(null),
@@ -2205,9 +2737,24 @@ async function boot() {
     S.settings.autoBillDone = true;
     await saveSettings();
   }
+  if (!S.settings.machinesMigrated) {
+    for (const j of S.jobs.filter((x) => x.customerId && String(x.machine || '').trim() && !x.machineId)) {
+      j.machineId = await ensureMachine(j.customerId, j.machine);
+      await save('jobs', j);
+    }
+    S.settings.machinesMigrated = true;
+    await saveSettings();
+  }
   render();
+  if (S.settings.pinHash) lockApp();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (S.settings.pinHash && hiddenAt && Date.now() - hiddenAt > 60000) lockApp();
+    autoBackup(false);
+    queueDigest();
+  });
   requestPersist();
-  if (NATIVE) setupNotifications();
+  if (NATIVE) { setupNotifications(); setTimeout(() => autoBackup(false), 4000); }
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
