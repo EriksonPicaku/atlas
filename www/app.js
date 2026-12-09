@@ -2,12 +2,12 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
 /* ═══════════════ Gjendja ═══════════════ */
-const S = { settings: null, customers: [], jobs: [], payments: [], quotes: [] };
+const S = { settings: null, customers: [], jobs: [], payments: [], quotes: [], parts: [] };
 
 const DEFAULT_SETTINGS = {
   key: 'app',
@@ -81,6 +81,8 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   whatsapp: '<path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z"/><path d="M9.3 8.6c-.4 1.6.9 4 2.6 5.4 1.3 1 2.6 1.4 3.5 1l.6-1.3-1.8-1-1 .8c-.8-.4-1.6-1.2-2-2l.7-1-1-1.8Z"/>',
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  pen: '<path d="M3 21c3-1 5-3 7-6l9-9a2 2 0 0 0-3-3l-9 9c-3 2-5 4-6 7"/><path d="M14 21h7"/>',
   repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   fingerprint: '<path d="M12 11v4a6 6 0 0 1-1.5 4"/><path d="M8.5 8.5A5 5 0 0 1 17 12v2a10 10 0 0 1-1 4.5"/><path d="M5 12a7 7 0 0 1 12.5-4.3"/><path d="M8 16.5A8 8 0 0 0 9 12a3 3 0 0 1 6 0"/>',
@@ -196,14 +198,14 @@ function payBadge(p) {
 const jobQty = (j) => (j.qty === undefined || j.qty === null || j.qty === '' ? 1 : num(j.qty));
 const jobHourRate = (j) => (j.hourRate != null ? num(j.hourRate) : num(S.settings.hourRate));
 const jobKmRate = (j) => (j.kmRate != null ? num(j.kmRate) : num(S.settings.kmRate));
-const jobTotal = (j) => r2(num(j.price) * jobQty(j) + num(j.hours) * jobHourRate(j) + num(j.km) * jobKmRate(j));
+const jobTotal = (j) => r2(num(j.price) * jobQty(j) + num(j.hours) * jobHourRate(j) + num(j.km) * jobKmRate(j) + jobPartsTotal(j));
 const isOverdue = (p) => dueOf(p) > 0 && p.dueDate && p.dueDate < todayISO();
 
 async function loadAll() {
-  const [c, j, p, q, st] = await Promise.all([
-    DB.all('customers'), DB.all('jobs'), DB.all('payments'), DB.all('quotes'), DB.get('settings', 'app'),
+  const [c, j, p, q, st, pa] = await Promise.all([
+    DB.all('customers'), DB.all('jobs'), DB.all('payments'), DB.all('quotes'), DB.get('settings', 'app'), DB.all('parts'),
   ]);
-  S.customers = c; S.jobs = j; S.payments = p; S.quotes = q;
+  S.customers = c; S.jobs = j; S.payments = p; S.quotes = q; S.parts = pa;
   S.settings = Object.assign({}, DEFAULT_SETTINGS, st || {});
 }
 
@@ -318,6 +320,8 @@ function render() {
     case 'agenda': v = viewAgenda(q); break;
     case 'search': v = viewSearch(); break;
     case 'daycheck': v = viewDayCheck(); break;
+    case 'stock': v = viewStock(q); break;
+    case 'warranty': v = viewWarranty(); break;
     default: location.replace('#/home'); return;
   }
   const app = $('#app');
@@ -397,12 +401,17 @@ function viewHome() {
     <button data-action="new-job">${icon('briefcase')}Punë</button>
     <button data-action="new-payment">${icon('wallet')}Pagesë</button>
     <button data-action="new-quote">${icon('doc')}Ofertë</button>
+    <button data-action="go" data-to="#/stock">${icon('box')}Magazina</button>
   </div>`;
 
   if (overdue.length) {
     body += section('Pagesa me vonesë', `<div class="list">${overdue.slice(0, 5).map(paymentRow).join('')}</div>`, overdue.length > 5 ? ['Të gjitha', '#/payments?f=pending'] : null);
   }
   const svcSoon = allServices().filter((x) => daysBetween(todayISO(), x.m.svcNext) <= 14);
+  const lowSt = S.parts.filter(partLow);
+  if (lowSt.length) body += section('Pak në stok', `<div class="list">${lowSt.slice(0, 4).map(partRow).join('')}</div>`, ['Të gjitha', '#/stock?f=low']);
+  const wSoon = allWarranties().filter((x) => x.until >= todayISO() && daysBetween(todayISO(), x.until) <= 14);
+  if (wSoon.length) body += section('Garanci që skadojnë', `<div class="list">${wSoon.slice(0, 4).map(warrantyRow).join('')}</div>`, ['Të gjitha', '#/warranty']);
   const lowCr = S.customers.filter(creditLow);
   if (lowCr.length) body += section('Kredi e ulët', `<div class="list">${lowCr.map((c) => `<a class="row" href="#/customer/${c.id}"><div class="avatar sm">${esc(initials(c.name))}</div><div class="row-main"><div class="row-title">${esc(c.name)}</div><div class="row-sub">Kredia e parapaguar po mbaron</div></div><div class="row-end"><span class="amount neg">${money(creditBalance(c))}</span></div></a>`).join('')}</div>`);
   if (svcSoon.length) body += section('Servise periodike', `<div class="list">${svcSoon.slice(0, 4).map(svcRow).join('')}</div>`, ['Të gjitha', '#/services']);
@@ -528,6 +537,7 @@ function viewCustomer(id) {
   if (info.length) body += `<div class="card info" style="margin-top:8px">${info.map(([k, v]) => `<div class="info-row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>`;
 
   if (c.creditOn) body += creditCard(c);
+  body += subsSection(c);
   const locs = locsOf(c);
   const base = S.settings.baseGeo;
   body += `<div class="section"><div class="section-head"><h2>Lokacionet</h2><button class="link" data-action="loc-new" data-id="${id}">${icon('plus')} Shto</button></div>
@@ -600,6 +610,8 @@ function viewJob(id) {
   if (jl && navUrl(jl)) body += `<div class="btn-row" style="margin-top:12px"><a class="btn primary" href="${esc(navUrl(jl))}" target="_blank" rel="noopener">${icon('pin')} Navigo te ${esc(jl.name)}</a></div>`;
   body += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="job-report" data-id="${id}">${icon('doc')} Raport ndërhyrjeje</button>
     <button class="btn" data-action="proforma" data-kind="job" data-id="${id}">${icon('wallet')} Proformë${j.proformaNo ? ' ' + esc(j.proformaNo) : ''}</button></div>`;
+  body += usedSection(j);
+  if (j.sign) body += `<div class="card info" style="margin-top:8px"><div class="info-row"><div class="k">Firmosur</div><div class="v">${esc(j.sign.name || 'Klienti')} · ${esc(fmtDate(j.sign.at, true))}</div></div></div>`;
   const remaining = Math.max(0, price - paid);
   body += `<div class="section"><div class="section-head"><h2>Pagesa</h2><button class="link" data-action="new-payment" data-job="${id}">${icon('plus')} Shto pagesë</button></div>
     <div class="card"><div class="money-grid">
@@ -855,6 +867,8 @@ function fieldHtml(f, v) {
   let input;
   if (f.type === 'select') {
     input = `<select id="${id}" name="${f.name}">${f.options.map(([k, l]) => `<option value="${esc(k)}"${String(val) === String(k) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  } else if (f.type === 'filetext') {
+    return `<div class="field" data-field="${f.name}"><label for="${id}">${esc(f.label)}</label><input id="${id}" name="${f.name}" type="file" accept=".csv,.txt,text/plain,text/csv" data-filetext></div>`;
   } else if (f.type === 'geo') {
     input = `<div class="geo-in"><input id="${id}" name="${f.name}" type="text" value="${esc(val)}" placeholder="Ngjit linkun, koordinatat ose Plus Code" autocomplete="off">
       <button type="button" class="btn sm" data-action="geo-gps" data-in-sheet data-for="${id}">${icon('pin')} Ku jam</button></div>`;
@@ -1840,7 +1854,7 @@ function openReport(id) {
   if (!j) return;
   if (!window.jspdf) { toast('Moduli PDF nuk u ngarkua. Rifresko faqen.'); return; }
   const c = getC(j.customerId);
-  const missing = [!j.workDone && 'puna e kryer', !j.parts && 'pjesët'].filter(Boolean);
+  const missing = [!j.workDone && 'puna e kryer', !j.parts && !jobUsed(j).length && 'pjesët', !j.sign && 'firma e klientit'].filter(Boolean);
   const head = `<b>Raport ndërhyrjeje R-${j.id}</b><div class="muted" style="margin-top:4px">${esc(j.title)}${c ? ' · ' + esc(c.name) : ''}</div>`;
   const body = `<div class="muted" style="font-size:13px;padding:4px 0 8px">Përmban: problemin, punën e kryer, pjesët, orët dhe km, me vend për firmat. Nuk ka çmime dhe as shënimet private.${missing.length ? `<br><span style="color:var(--warn)">Mungon: ${missing.join(', ')} — plotësoji te "Ndrysho".</span>` : ''}</div>`;
   const items = [];
@@ -1850,6 +1864,8 @@ function openReport(id) {
   } });
   items.push({ icon: 'share', label: 'Ndaj PDF', run: () => sharePdf(buildReportPdf(j), reportFileName(j), 'Raport ndërhyrjeje') });
   if (!NATIVE) items.push({ icon: 'download', label: 'Shkarko PDF', run: () => { downloadBlob(buildReportPdf(j), reportFileName(j)); toast('PDF u shkarkua'); } });
+  items.push({ icon: 'pen', label: j.sign ? 'Firmo përsëri në ekran' : 'Firmos klienti në ekran', run: () => signaturePad(j.id) });
+  if (j.sign) items.push({ icon: 'close', label: 'Hiq firmën', run: async () => { delete j.sign; await save('jobs', j); render(); toast('Firma u hoq'); } });
   items.push({ icon: 'edit', label: 'Plotëso punën / pjesët', run: () => jobForm(j) });
   actionSheet(head, body, items);
 }
@@ -2009,6 +2025,7 @@ function viewStats(q) {
       <div class="info-row"><div class="k">Oferta</div><div class="v">${pl(qs.length, 'ofertë', 'oferta')} · ${sent.length} të dërguara</div></div>
       <div class="info-row"><div class="k">Pranuar</div><div class="v">${acc.length}${sent.length ? ` nga ${sent.length} · <b>${Math.round(acc.length / sent.length * 100)}%</b>` : ''}${rej.length ? ` · ${rej.length} refuzuar` : ''}</div></div>
       <div class="info-row"><div class="k">Vlera e pranuar</div><div class="v">${money(r2(sum(acc, (x) => quoteTotals(x).total)))}</div></div>
+      <div class="info-row"><div class="k">Abonime</div><div class="v">${(() => { const a = S.customers.flatMap((c) => subsOf(c).filter((x) => x.active)); return a.length ? `${pl(a.length, 'aktiv', 'aktive')} · <b>${money(r2(sum(a, 'amount')))}</b> / muaj` : '<span class="muted">—</span>'; })()}</div></div>
       <div class="info-row"><div class="k">Koha e pagesës</div><div class="v">${allDelays.length ? `Klientët paguajnë mesatarisht <b>${pl(avg(allDelays), 'ditë', 'ditë')}</b> pas faturimit` : '<span class="muted">Ende pa të dhëna</span>'}</div></div>
     </div>`);
 
@@ -2085,7 +2102,7 @@ function viewMachine(cid, mid) {
 
   body += `<div class="section"><div class="section-head"><h2>Historiku i ndërhyrjeve</h2><button class="link" data-action="machine-job" data-id="${key}">${icon('plus')} Punë e re</button></div>
     ${jobs.length ? `<div class="list">${jobs.map((j) => {
-      const parts = String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean);
+      const parts = [...jobUsed(j).map((u) => `${fmtQty(u.qty)} × ${u.name}`), ...String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean)];
       return `<a class="row" href="#/job/${j.id}"><div class="row-main"><div class="row-title">${esc(j.title)}</div>
         <div class="row-sub">${esc(jobDoneDate(j) ? fmtDate(jobDoneDate(j), true) : 'Pa datë')} · ${esc(JOB_STATUS[j.status]?.label || '')}</div>
         ${j.workDone ? `<div class="row-note">${esc(j.workDone.length > 110 ? j.workDone.slice(0, 110) + '…' : j.workDone)}</div>` : ''}
@@ -2192,7 +2209,7 @@ function viewServices() {
 }
 
 /* ═══════════════ Fitimi për punë ═══════════════ */
-const jobCost = (j) => r2(sum(S.payments.filter((p) => p.jobId === j.id && !isIncome(p)), 'amount'));
+const jobCost = (j) => r2(sum(S.payments.filter((p) => p.jobId === j.id && !isIncome(p)), 'amount') + jobPartsCost(j));
 
 /* ═══════════════ Faturë proforma ═══════════════ */
 async function takeProformaNo() {
@@ -2213,6 +2230,7 @@ function proformaData(kind, obj) {
   if (num(obj.price)) lines.push({ desc: obj.title + (obj.machine && !normName(obj.title).includes(normName(obj.machine)) ? ` – ${obj.machine}` : ''), qty: jobQty(obj), unit: obj.unit || 'copë', price: num(obj.price) });
   if (num(obj.hours) && jobHourRate(obj)) lines.push({ desc: 'Orë pune', qty: num(obj.hours), unit: 'orë', price: jobHourRate(obj) });
   if (num(obj.km) && jobKmRate(obj)) lines.push({ desc: 'Transport', qty: num(obj.km), unit: 'km', price: jobKmRate(obj) });
+  for (const u of jobUsed(obj)) if (num(u.price)) lines.push({ desc: u.name, qty: num(u.qty), unit: u.unit || 'copë', price: num(u.price) });
   return { title: obj.title, customerId: obj.customerId, lines, vat: 0, discount: 0, paid: jobPaid(obj.id) };
 }
 async function openProforma(kind, id) {
@@ -2286,6 +2304,7 @@ function viewSearch() {
       grp('Punë', S.jobs.filter((j) => match(term, j.title, cName(j.customerId), j.machine, j.description, j.workDone, j.parts, j.address)).sort(jobSort), jobRow),
       grp('Oferta', S.quotes.filter((q) => match(term, q.number, q.title, cName(q.customerId), q.proformaNo, (q.items || []).map((i) => i.desc).join(' '))), quoteRow),
       grp('Pagesa', S.payments.filter((p) => match(term, p.description, cName(p.customerId), p.notes, EXP_CATS[p.category])).sort(paymentSort), paymentRow),
+      grp('Magazina', S.parts.filter((x) => match(term, x.name, x.code, x.brand, x.place)), partRow),
       grp('Katalog', (S.settings.catalog || []).filter((x) => match(term, x.name)), (x) => `<a class="row" href="#/catalog"><div class="row-main"><div class="row-title">${esc(x.name)}</div><div class="row-sub">${esc(x.unit || 'copë')}</div></div><div class="row-end"><span class="amount">${money(x.price)}</span></div></a>`),
     ].join('');
     return out || '<div class="list"><div class="empty-line">Asnjë rezultat</div></div>';
@@ -2761,6 +2780,437 @@ function dayCheckFor(day) {
   return { title: 'Atlas · Kontrolli i ditës', body: parts.join('\n') };
 }
 
+/* ═══════════════ Abonimi mujor i mirëmbajtjes ═══════════════ */
+const subsOf = (c) => (c && Array.isArray(c.subs) ? c.subs : []);
+const monthKey = (d) => d.slice(0, 7);
+const monthName = (key) => { const [y, m] = key.split('-').map(Number); return `${MONTHS[m - 1].replace(/^./, (x) => x.toUpperCase())} ${y}`; };
+/* Krijon pagesat mujore që i takojnë (një herë për çdo muaj) */
+async function runSubscriptions() {
+  const t = todayISO();
+  const cur = monthKey(t);
+  let made = 0;
+  for (const c of S.customers) {
+    let changed = false;
+    for (const sb of subsOf(c)) {
+      if (!sb.active || !sb.start) continue;
+      sb.done = Array.isArray(sb.done) ? sb.done : [];
+      let [y, m] = sb.start.split('-').map(Number);
+      for (let guard = 0; guard < 36; guard++) {
+        const key = `${y}-${String(m).padStart(2, '0')}`;
+        if (key > cur) break;
+        const day = Math.min(28, Math.max(1, num(sb.day) || 1));
+        const date = `${key}-${String(day).padStart(2, '0')}`;
+        if (date > t) break;
+        if (!sb.done.includes(key)) {
+          await save('payments', { type: 'income', customerId: c.id, amount: num(sb.amount), description: `${sb.title} – ${monthName(key)}`,
+            date, dueDate: addDays(date, num(sb.dueDays) || 10), method: 'bank', status: 'pending', paid: [], subId: sb.id, subMonth: key });
+          sb.done.push(key); made++; changed = true;
+        }
+        m++; if (m > 12) { m = 1; y++; }
+      }
+    }
+    if (changed) await save('customers', c);
+  }
+  if (made) toast(`U krijuan ${pl(made, 'pagesë abonimi', 'pagesa abonimi')}`);
+  return made;
+}
+function subForm(cid, sb) {
+  const c = getC(cid);
+  if (!c) return;
+  openForm({
+    title: sb ? 'Ndrysho abonimin' : 'Abonim mujor',
+    values: sb ? { ...sb, active: sb.active ? '1' : '0' } : { title: 'Mirëmbajtje mujore', day: 1, dueDays: 10, start: todayISO().slice(0, 7) + '-01', active: '1' },
+    fields: [
+      { name: 'title', label: 'Shërbimi', required: true },
+      { name: 'amount', label: `Shuma çdo muaj (${S.settings.currency})`, type: 'number', required: true },
+      { name: 'day', label: 'Dita e faturimit (1–28)', type: 'number', row: true },
+      { name: 'dueDays', label: 'Afati i pagesës (ditë)', type: 'number' },
+      { name: 'start', label: 'Fillon nga', type: 'date', row: true },
+      { name: 'active', label: 'Statusi', type: 'select', options: [['1', 'Aktiv'], ['0', 'Pezulluar']] },
+    ],
+    onSave: async (v) => {
+      c.subs = subsOf(c);
+      const obj = { ...(sb || {}), id: sb?.id || uid(), title: v.title, amount: num(v.amount), day: Math.min(28, Math.max(1, Math.round(num(v.day) || 1))),
+        dueDays: Math.max(0, Math.round(num(v.dueDays) || 10)), start: (v.start || todayISO()).slice(0, 7), active: v.active === '1', done: sb?.done || [] };
+      const i = c.subs.findIndex((x) => x.id === obj.id);
+      if (i >= 0) c.subs[i] = obj; else c.subs.push(obj);
+      await save('customers', c);
+      await runSubscriptions();
+      toast(sb ? 'U ruajt' : 'Abonimi u shtua');
+      return render;
+    },
+  });
+}
+function subSheet(cid, sid) {
+  const c = getC(cid);
+  const sb = subsOf(c).find((x) => x.id === sid);
+  if (!sb) return;
+  const pays = S.payments.filter((p) => p.subId === sid);
+  actionSheet(`<b>${esc(sb.title)}</b><span class="amount">${money(sb.amount)} / muaj</span>
+    <div class="muted" style="margin-top:4px">Çdo muaj më ${sb.day} · ${pl(pays.length, 'pagesë e krijuar', 'pagesa të krijuara')} · mbetur ${money(r2(sum(pays, dueOf)))}</div>`, '', [
+    { icon: 'edit', label: 'Ndrysho', run: () => subForm(cid, sb) },
+    { icon: sb.active ? 'close' : 'check', label: sb.active ? 'Pezullo abonimin' : 'Aktivizo abonimin', run: async () => { sb.active = !sb.active; await save('customers', c); if (sb.active) await runSubscriptions(); render(); } },
+    { icon: 'trash', label: 'Fshi abonimin (pagesat mbeten)', danger: true, run: async () => { c.subs = subsOf(c).filter((x) => x !== sb); await save('customers', c); render(); toast('Abonimi u fshi'); } },
+  ]);
+}
+function subsSection(c) {
+  const subs = subsOf(c);
+  return `<div class="section"><div class="section-head"><h2>Abonim mujor</h2><button class="link" data-action="sub-new" data-id="${c.id}">${icon('plus')} Shto</button></div>
+    ${subs.length ? `<div class="list">${subs.map((sb) => `<div class="row" data-action="sub-open" data-id="${c.id}" data-sub="${sb.id}"><div class="avatar sm">${icon('repeat')}</div>
+      <div class="row-main"><div class="row-title">${esc(sb.title)}</div><div class="row-sub">Çdo muaj më ${sb.day} · nga ${esc(monthName(sb.start))}</div></div>
+      <div class="row-end"><span class="amount">${money(sb.amount)}</span>${sb.active ? badge('Aktiv', 'ok') : badge('Pezulluar', 'neutral')}</div></div>`).join('')}</div>`
+      : '<div class="list"><div class="empty-line">Klienti paguan një shumë fikse çdo muaj? Shto abonimin dhe pagesa krijohet vetë.</div></div>'}</div>`;
+}
+
+/* ═══════════════ Magazina e pjesëve ═══════════════ */
+const numIn = (v) => {
+  let t = String(v ?? '').trim().replace(/\s|[A-Za-z€$]/g, '');
+  if (t.includes('.') && t.includes(',')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (t.includes(',')) t = t.replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = parseFloat(t);
+  return isFinite(n) ? n : 0;
+};
+const getPart = (id) => S.parts.find((x) => x.id === id);
+const partLow = (p) => num(p.qty) <= 0 || (num(p.min) > 0 && num(p.qty) <= num(p.min));
+const fmtQty = (n) => fmtNum(n).replace(/,00$/, '');
+function partRow(p) {
+  const sub = [p.code, p.brand, p.place ? 'Rafti ' + p.place : ''].filter(Boolean).join(' · ');
+  const q = num(p.qty);
+  return `<div class="row" data-action="part-open" data-id="${p.id}"><div class="row-main"><div class="row-title">${esc(p.name)}</div>${sub ? `<div class="row-sub">${esc(sub)}</div>` : ''}</div>
+    <div class="row-end"><span class="amount ${q <= 0 ? 'neg' : partLow(p) ? 'warn' : ''}">${fmtQty(q)} ${esc(p.unit || 'copë')}</span>${q <= 0 ? badge('Mbaroi', 'bad') : partLow(p) ? badge('Pak', 'warn') : ''}</div></div>`;
+}
+function viewStock(q) {
+  const f = q.f || 'all';
+  const listFn = (term) => {
+    term = (term || '').toLowerCase().trim();
+    let rows = S.parts.filter((p) => (f === 'low' ? partLow(p) : true) && match(term, p.name, p.code, p.brand, p.place, p.notes));
+    rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    if (!S.parts.length) return `<div class="empty">${icon('box')}<h3>Magazina është bosh</h3><p>Shto pjesët që ke gjendje. Mund t'i ngjitësh të gjitha njëherësh nga Excel ose nga një listë.</p>
+      <div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="stock-import">${icon('upload')} Importo listë</button><button class="btn" data-action="part-new">${icon('plus')} Një pjesë</button></div></div>`;
+    if (!rows.length) return `<div class="list"><div class="empty-line">${term ? 'Asnjë rezultat' : 'Asgjë me stok të ulët'}</div></div>`;
+    return `<div class="list">${rows.slice(0, 300).map(partRow).join('')}</div>${rows.length > 300 ? `<div class="muted" style="text-align:center;margin-top:8px">+${rows.length - 300} të tjera — kërko për t'i parë</div>` : ''}`;
+  };
+  currentList = listFn;
+  const low = S.parts.filter(partLow).length;
+  const value = r2(sum(S.parts, (p) => Math.max(0, num(p.qty)) * num(p.cost)));
+  let body = '';
+  if (S.parts.length) {
+    body += `<div class="card"><div class="money-grid"><div><span>Artikuj</span><b>${S.parts.length}</b></div>
+      <div><span>Vlera e stokut</span><b>${money(value)}</b></div><div><span>Pak / mbaruar</span><b style="color:${low ? 'var(--warn)' : 'inherit'}">${low}</b></div></div></div>
+      <div class="btn-row"><button class="btn" data-action="stock-import">${icon('upload')} Importo listë</button><button class="btn" data-action="stock-export">${icon('download')} Eksporto</button>
+      <button class="btn" data-action="go" data-to="#/warranty">${icon('shield')} Garancitë</button></div>`;
+    body += chips('stock', f, [['all', 'Të gjitha'], ['low', `Pak në stok${low ? ' (' + low + ')' : ''}`]]) + searchBox('Kërko pjesë, kod, markë, raft…');
+  }
+  body += `<div id="list">${listFn('')}</div>`;
+  return { title: 'Magazina', back: '#/home', tab: 'home', fab: 'part-new', body };
+}
+function partForm(p) {
+  openForm({
+    title: p ? 'Ndrysho pjesën' : 'Pjesë e re',
+    values: p ? { ...p } : { unit: 'copë', qty: '', warrantyMonths: 12 },
+    fields: [
+      { name: 'name', label: 'Emri', required: true, placeholder: 'p.sh. Sensor induktiv Lanbao M18 PNP' },
+      { name: 'code', label: 'Kodi / artikulli', placeholder: 'p.sh. LR18XBF08DPOY', row: true },
+      { name: 'brand', label: 'Marka' },
+      { name: 'qty', label: 'Sasia gjendje', type: 'number', placeholder: '0', row: true },
+      { name: 'unit', label: 'Njësia' },
+      { name: 'min', label: 'Paralajmëro kur bie në', type: 'number', placeholder: 'p.sh. 2', row: true },
+      { name: 'place', label: 'Rafti / vendi' },
+      { name: 'cost', label: `Çmimi i blerjes (${S.settings.currency})`, type: 'number', row: true },
+      { name: 'price', label: `Çmimi i shitjes (${S.settings.currency})`, type: 'number' },
+      { name: 'warrantyMonths', label: 'Garancia kur montohet (muaj)', type: 'number', hint: '0 = pa garanci' },
+      { name: 'notes', label: 'Shënime', type: 'textarea', rows: 2 },
+    ],
+    onSave: async (v) => {
+      const obj = Object.assign(p ? { ...p } : {}, v, { qty: num(v.qty), min: num(v.min), cost: num(v.cost), price: num(v.price), warrantyMonths: num(v.warrantyMonths) });
+      await save('parts', obj);
+      toast(p ? 'U ruajt' : 'Pjesa u shtua');
+      return render;
+    },
+  });
+}
+function partSheet(id) {
+  const p = getPart(id);
+  if (!p) return;
+  const uses = S.jobs.filter((j) => (j.used || []).some((u) => u.partId === id)).sort((a, b) => (jobDoneDate(b) || '').localeCompare(jobDoneDate(a) || ''));
+  const head = `<b>${esc(p.name)}</b><span class="amount ${partLow(p) ? 'warn' : ''}">${fmtQty(p.qty)} ${esc(p.unit || 'copë')}</span>
+    <div class="muted" style="margin-top:4px">${[p.code, p.brand, p.place ? 'Rafti ' + p.place : '', num(p.price) ? 'Shitje ' + money(p.price) : '', num(p.cost) ? 'Blerje ' + money(p.cost) : ''].filter(Boolean).map(esc).join(' · ')}</div>`;
+  const body = uses.length ? `<div class="muted" style="font-size:13px;padding:4px 0 8px">Përdorur te: ${uses.slice(0, 4).map((j) => esc(j.title) + (j.customerId ? ' (' + esc(cName(j.customerId)) + ')' : '')).join(', ')}${uses.length > 4 ? '…' : ''}</div>` : '';
+  actionSheet(head, body, [
+    { icon: 'plus', label: 'Shto sasi (blerje / hyrje)', run: () => stockMoveForm(p, +1) },
+    { icon: 'close', label: 'Hiq sasi (dëmtuar / përdorim)', run: () => stockMoveForm(p, -1) },
+    { icon: 'edit', label: 'Ndrysho', run: () => partForm(p) },
+    { icon: 'trash', label: 'Fshi nga magazina', danger: true, run: () => removeRecords([{ store: 'parts', obj: p }], 'Pjesa u fshi') },
+  ]);
+}
+function stockMoveForm(p, dir) {
+  const fields = [{ name: 'qty', label: dir > 0 ? 'Sa hyjnë' : 'Sa dalin', type: 'number', required: true }];
+  if (dir > 0) fields.push(
+    { name: 'cost', label: `Çmimi i blerjes për njësi (${S.settings.currency})`, type: 'number' },
+    { name: 'expense', label: 'Regjistro edhe si shpenzim', type: 'select', options: [['1', 'Po — shpenzim "Pjesë / materiale"'], ['0', 'Jo']] },
+  );
+  openForm({
+    title: dir > 0 ? 'Hyrje në magazinë' : 'Dalje nga magazina',
+    values: { cost: num(p.cost) || '', expense: num(p.cost) ? '1' : '0' },
+    fields,
+    onSave: async (v) => {
+      const q = num(v.qty);
+      p.qty = r2(num(p.qty) + dir * q);
+      if (dir > 0 && num(v.cost)) p.cost = num(v.cost);
+      await save('parts', p);
+      if (dir > 0 && v.expense === '1' && num(v.cost)) {
+        await save('payments', { type: 'expense', amount: r2(q * num(v.cost)), description: `Blerje: ${fmtQty(q)} × ${p.name}`, category: 'parts', date: todayISO(), method: 'cash', status: 'paid', paid: [], partId: p.id });
+      }
+      toast(`${p.name}: ${fmtQty(p.qty)} ${p.unit || 'copë'} gjendje`);
+      return render;
+    },
+  });
+}
+/* Importi i gjithë stokut: ngjit nga Excel (kolona) ose listë e thjeshtë */
+function parseStockList(text) {
+  const out = [];
+  for (let line of String(text || '').split(/\r?\n/)) {
+    line = line.trim();
+    if (!line) continue;
+    let cols;
+    if (line.includes('\t')) cols = line.split('\t');
+    else if (line.includes(';')) cols = line.split(';');
+    else {
+      const m1 = line.match(/^(\d+(?:[.,]\d+)?)\s*[x×*]\s*(.+)$/i);
+      const m2 = line.match(/^(.+?)\s*[-–:]\s*(\d+(?:[.,]\d+)?)\s*(copë|cope|pcs|cp|m|kg|l)?\.?$/i);
+      cols = m1 ? [m1[2], m1[1]] : m2 ? [m2[1], m2[2]] : [line, '1'];
+    }
+    cols = cols.map((x) => x.trim().replace(/^"|"$/g, ''));
+    if (!cols[0] || /^(emri|name|përshkrimi|pershkrimi|artikulli)$/i.test(cols[0])) continue;
+    out.push({ name: cols[0], qty: cols[1] !== undefined && cols[1] !== '' ? numIn(cols[1]) : 1, code: cols[2] || '', cost: numIn(cols[3]), price: numIn(cols[4]), min: numIn(cols[5]) });
+  }
+  return out;
+}
+function stockImportForm() {
+  openForm({
+    title: 'Importo pjesët',
+    saveLabel: 'Vazhdo',
+    values: {},
+    fields: [
+      { name: 'list', label: 'Ngjit listën', type: 'textarea', rows: 10, placeholder: 'Sensor induktiv M18\t10\tLR18XB\t1200\t2700\t2\nRele 24VDC; 20\n5 x Kontaktor 9A\nKabllo 3x1.5 - 100' },
+      { name: 'file', label: 'ose zgjidh një skedar CSV / TXT', type: 'filetext' },
+    ],
+    onSave: (v) => {
+      const rows = parseStockList(v.list);
+      if (!rows.length) { toast('Nuk u gjet asnjë rresht'); return false; }
+      return () => stockImportCommit(rows);
+    },
+  });
+  const box = document.querySelector('.sheet-wrap:last-of-type [data-field="list"]');
+  if (box) box.insertAdjacentHTML('beforeend', `<div class="hint">Nga Excel: zgjidh kolonat <b>Emri | Sasia | Kodi | Çmimi blerje | Çmimi shitje | Min</b> (vetëm Emri është i detyrueshëm), Kopjo dhe Ngjit këtu. Ose shkruaj një për rresht: "5 x Kontaktor 9A".</div>`);
+}
+async function stockImportCommit(rows) {
+  const byCode = new Map(), byName = new Map();
+  for (const p of S.parts) { if (p.code) byCode.set(normName(p.code), p); byName.set(normName(p.name), p); }
+  let nNew = 0, nUpd = 0;
+  const plan = rows.map((r) => {
+    const ex = (r.code && byCode.get(normName(r.code))) || byName.get(normName(r.name));
+    if (ex) nUpd++; else nNew++;
+    return { r, ex };
+  });
+  const ok = await confirmDialog('Shto në magazinë?', `${pl(rows.length, 'rresht', 'rreshta')}: ${pl(nNew, 'pjesë e re', 'pjesë të reja')}${nUpd ? `, ${nUpd} ekzistuese (u shtohet sasia)` : ''}.\nSasia gjithsej: ${fmtQty(sum(rows, 'qty'))}.`, 'Shto');
+  if (!ok) return;
+  for (const { r, ex } of plan) {
+    if (ex) {
+      ex.qty = r2(num(ex.qty) + r.qty);
+      if (r.cost) ex.cost = r.cost; if (r.price) ex.price = r.price; if (r.min) ex.min = r.min; if (r.code && !ex.code) ex.code = r.code;
+      await save('parts', ex);
+    } else {
+      const p = await save('parts', { name: r.name, code: r.code, qty: r.qty, unit: 'copë', cost: r.cost, price: r.price, min: r.min, warrantyMonths: 12 });
+      byName.set(normName(p.name), p); if (p.code) byCode.set(normName(p.code), p);
+    }
+  }
+  render();
+  toast(`U shtuan ${nNew} të reja${nUpd ? ` · ${nUpd} u përditësuan` : ''}`);
+}
+function stockExport() {
+  const q = (x) => { x = String(x ?? ''); return /[;"\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+  const n2 = (v) => (Math.round(num(v) * 100) / 100).toFixed(2).replace('.', ',');
+  const lines = ['Emri;Sasia;Kodi;Çmimi blerje;Çmimi shitje;Min;Njësia;Marka;Rafti'];
+  for (const p of [...S.parts].sort((a, b) => (a.name || '').localeCompare(b.name || ''))) {
+    lines.push([p.name, fmtQty(p.qty), p.code, n2(p.cost), n2(p.price), fmtQty(p.min || 0), p.unit, p.brand, p.place].map(q).join(';'));
+  }
+  sharePdf(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `Magazina_${todayISO()}.csv`, 'Magazina');
+}
+
+/* ═══════════════ Pjesët te puna + garancia ═══════════════ */
+const jobUsed = (j) => (Array.isArray(j.used) ? j.used : []);
+const jobPartsTotal = (j) => r2(sum(jobUsed(j), (u) => num(u.qty) * num(u.price)));
+const jobPartsCost = (j) => r2(sum(jobUsed(j), (u) => num(u.qty) * num(u.cost)));
+const warrantyUntil = (j, u) => (num(u.wMonths) > 0 ? addMonths(jobDoneDate(j) || u.added || todayISO(), u.wMonths) : '');
+function allWarranties() {
+  const out = [];
+  for (const j of S.jobs) {
+    if (j.status === 'cancelled') continue;
+    for (const u of jobUsed(j)) { const until = warrantyUntil(j, u); if (until) out.push({ j, u, until }); }
+  }
+  return out.sort((a, b) => a.until.localeCompare(b.until));
+}
+function warrantyBadge(until) {
+  const d = daysBetween(todayISO(), until);
+  if (d < 0) return badge('Skaduar', 'neutral');
+  if (d <= 30) return badge(`Skadon pas ${pl(d, 'dite', 'ditësh')}`, d <= 7 ? 'bad' : 'warn');
+  return badge('Deri ' + fmtDate(until), 'ok');
+}
+function warrantyRow({ j, u, until }) {
+  return `<a class="row" href="#/job/${j.id}"><div class="avatar sm">${icon('shield')}</div><div class="row-main"><div class="row-title">${fmtQty(u.qty)} × ${esc(u.name)}</div>
+    <div class="row-sub">${esc([cName(j.customerId), j.machine, 'montuar ' + (jobDoneDate(j) ? fmtDate(jobDoneDate(j)) : '')].filter(Boolean).join(' · '))}</div></div><div class="row-end">${warrantyBadge(until)}</div></a>`;
+}
+function viewWarranty() {
+  const all = allWarranties();
+  const t = todayISO();
+  const soon = all.filter((x) => x.until >= t && daysBetween(t, x.until) <= 30);
+  const active = all.filter((x) => daysBetween(t, x.until) > 30);
+  const expired = all.filter((x) => x.until < t).reverse().slice(0, 30);
+  let body = '';
+  if (!all.length) body = `<div class="empty">${icon('shield')}<h3>Asnjë garanci ende</h3><p>Kur shton pjesë te një punë (Puna → Pjesët e përdorura → Shto), garancia ndiqet vetë dhe të njofton 7 ditë para se të skadojë.</p></div>`;
+  else {
+    body += `<div class="notice info">${icon('bell')}<div class="grow">Njoftimi vjen <b>7 ditë para</b> dhe ditën kur skadon garancia.</div></div>`;
+    if (soon.length) body += section('Skadon brenda 30 ditëve', `<div class="list">${soon.map(warrantyRow).join('')}</div>`);
+    if (active.length) body += section('Aktive', `<div class="list">${active.map(warrantyRow).join('')}</div>`);
+    if (expired.length) body += section('Të skaduara', `<div class="list">${expired.map(warrantyRow).join('')}</div>`);
+  }
+  return { title: 'Garancitë', back: '#/stock', tab: 'home', body };
+}
+function usedSection(j) {
+  const used = jobUsed(j);
+  return `<div class="section"><div class="section-head"><h2>Pjesët e përdorura</h2><button class="link" data-action="job-part-add" data-id="${j.id}">${icon('plus')} Shto</button></div>
+    ${used.length ? `<div class="list">${used.map((u) => {
+      const until = warrantyUntil(j, u);
+      return `<div class="row" data-action="job-part-open" data-id="${j.id}" data-key="${u.key}"><div class="row-main"><div class="row-title">${fmtQty(u.qty)} × ${esc(u.name)}</div>
+        <div class="row-sub">${[num(u.price) ? money(r2(num(u.qty) * num(u.price))) : 'pa çmim', u.partId ? 'nga magazina' : 'jashtë magazinës'].join(' · ')}</div></div>
+        <div class="row-end">${until ? warrantyBadge(until) : ''}</div></div>`;
+    }).join('')}</div>` : '<div class="list"><div class="empty-line">Shto pjesët nga magazina — zbriten nga stoku, shtohen te çmimi dhe ndiqet garancia</div></div>'}</div>`;
+}
+/* Zgjedhësi me kërkim (për magazinën) */
+function pickFromList({ title, items, onPick, extra }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="sheet-head"><button class="btn ghost" type="button" data-close>Anulo</button><h2>${esc(title)}</h2><span style="width:64px"></span></div>
+    <div class="sheet-body"><label class="search">${icon('search')}<input type="search" placeholder="Kërko…" autocomplete="off"></label><div class="pick-list"></div>${extra || ''}</div></div>`;
+  const listEl = $('.pick-list', wrap);
+  const draw = (term) => {
+    const rows = items(term.toLowerCase().trim());
+    listEl.innerHTML = rows.length ? `<div class="list">${rows.slice(0, 60).map((r) => `<button type="button" class="row pick" data-pick="${esc(r.id)}"><div class="row-main"><div class="row-title">${esc(r.title)}</div>${r.sub ? `<div class="row-sub">${esc(r.sub)}</div>` : ''}</div><div class="row-end">${r.end || ''}</div></button>`).join('')}</div>`
+      : '<div class="list"><div class="empty-line">Asnjë rezultat</div></div>';
+  };
+  $('input', wrap).addEventListener('input', (e) => draw(e.target.value));
+  wrap.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) { closeSheet(); return; }
+    const b = e.target.closest('[data-pick]');
+    if (b) closeSheet(() => onPick(b.dataset.pick));
+  });
+  draw('');
+  openSheetEl(wrap);
+  setTimeout(() => $('input', wrap).focus({ preventScroll: true }), 250);
+}
+function jobPartAdd(jid) {
+  const j = getJ(jid);
+  if (!j) return;
+  pickFromList({
+    title: 'Pjesë nga magazina',
+    items: (t) => [{ id: '__free', title: '＋ Pjesë jashtë magazinës', sub: 'E blerë posaçërisht për këtë punë' },
+      ...S.parts.filter((p) => match(t, p.name, p.code, p.brand, p.place)).sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map((p) => ({ id: String(p.id), title: p.name, sub: [p.code, num(p.price) ? money(p.price) : ''].filter(Boolean).join(' · '), end: `<span class="amount ${partLow(p) ? 'warn' : ''}">${fmtQty(p.qty)}</span>` }))],
+    onPick: (id) => jobPartForm(j, id === '__free' ? null : getPart(Number(id))),
+  });
+}
+function jobPartForm(j, p) {
+  openForm({
+    title: p ? p.name : 'Pjesë jashtë magazinës',
+    values: { qty: 1, price: p ? num(p.price) || '' : '', cost: p ? num(p.cost) || '' : '', wMonths: p ? num(p.warrantyMonths) : 12, name: '' },
+    fields: [
+      ...(p ? [] : [{ name: 'name', label: 'Emri i pjesës', required: true }]),
+      { name: 'qty', label: `Sasia${p ? ` (gjendje ${fmtQty(p.qty)})` : ''}`, type: 'number', required: true, row: true },
+      { name: 'price', label: `Çmimi për klientin (${S.settings.currency})`, type: 'number' },
+      { name: 'cost', label: `Kostoja ime (${S.settings.currency})`, type: 'number', row: true },
+      { name: 'wMonths', label: 'Garancia (muaj)', type: 'number', hint: '0 = pa garanci' },
+    ],
+    onSave: async (v) => {
+      const q = num(v.qty);
+      if (p && q > num(p.qty) && !(await confirmDialog('Stoku nuk mjafton', `Ke ${fmtQty(p.qty)} ${p.unit || 'copë'}. Vazhdo? Stoku do dalë negativ.`, 'Vazhdo'))) return false;
+      j.used = jobUsed(j);
+      j.used.push({ key: uid(), partId: p ? p.id : null, name: p ? p.name : v.name, unit: p?.unit || 'copë', qty: q, price: num(v.price), cost: num(v.cost), wMonths: num(v.wMonths), added: todayISO() });
+      await save('jobs', j);
+      if (p) { p.qty = r2(num(p.qty) - q); await save('parts', p); }
+      toast(p ? `${fmtQty(q)} × ${p.name} — mbeten ${fmtQty(p.qty)}` : 'Pjesa u shtua');
+      return render;
+    },
+  });
+}
+function jobPartOpen(jid, key) {
+  const j = getJ(jid);
+  const u = jobUsed(j).find((x) => x.key === key);
+  if (!u) return;
+  const until = warrantyUntil(j, u);
+  actionSheet(`<b>${fmtQty(u.qty)} × ${esc(u.name)}</b>${num(u.price) ? `<span class="amount">${money(r2(num(u.qty) * num(u.price)))}</span>` : ''}
+    <div class="muted" style="margin-top:4px">${until ? `Garancia deri ${esc(fmtDate(until, true))}` : 'Pa garanci'}</div>`, '', [
+    { icon: 'trash', label: u.partId ? 'Hiq (kthehet në magazinë)' : 'Hiq', danger: true, run: async () => {
+      j.used = jobUsed(j).filter((x) => x !== u);
+      await save('jobs', j);
+      const p = u.partId ? getPart(u.partId) : null;
+      if (p) { p.qty = r2(num(p.qty) + num(u.qty)); await save('parts', p); }
+      render(); toast(p ? 'U kthye në magazinë' : 'U hoq');
+    } },
+  ]);
+}
+
+/* ═══════════════ Firma e klientit në ekran ═══════════════ */
+function signaturePad(jid) {
+  const j = getJ(jid);
+  if (!j) return;
+  const c = getC(j.customerId);
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Firma e klientit"><div class="sheet-head"><button class="btn ghost" type="button" data-close>Anulo</button><h2>Firma e klientit</h2><button class="btn primary" type="button" data-save>Ruaj</button></div>
+    <div class="sheet-body"><div class="field"><label for="sig_name">Emri i klientit</label><input id="sig_name" type="text" value="${esc(j.sign?.name || c?.contact || '')}" placeholder="Emri, mbiemri" autocomplete="off"></div>
+    <div class="sig-box"><canvas></canvas><div class="sig-line">Firmoni këtu</div></div>
+    <div class="sig-acts"><span class="muted">Konfirmoj që punimet u kryen sipas raportit.</span><button type="button" class="btn sm" data-clear>Fshi</button></div></div></div>`;
+  const cv = $('canvas', wrap);
+  const ctx = cv.getContext('2d');
+  let drawing = false, strokes = 0, last = null;
+  const size = () => {
+    const r = cv.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a5b';
+  };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', (e) => { drawing = true; last = pos(e); cv.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.arc(last.x, last.y, 1.1, 0, Math.PI * 2); ctx.fill(); strokes++; e.preventDefault(); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const p = pos(e);
+    ctx.beginPath(); ctx.moveTo(last.x, last.y);
+    ctx.quadraticCurveTo(last.x, last.y, (last.x + p.x) / 2, (last.y + p.y) / 2); ctx.lineTo(p.x, p.y); ctx.stroke();
+    last = p; e.preventDefault();
+  });
+  const end = () => { drawing = false; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  $('[data-clear]', wrap).onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); strokes = 0; };
+  $('[data-close]', wrap).onclick = () => closeSheet();
+  $('[data-save]', wrap).onclick = async () => {
+    if (!strokes) { toast('Klienti nuk ka firmosur ende'); return; }
+    const name = $('#sig_name', wrap).value.trim();
+    // Zvogëlohet dhe ruhet si PNG e vogël
+    const out = document.createElement('canvas');
+    const w = 600, h = Math.round(600 * cv.height / cv.width);
+    out.width = w; out.height = h;
+    out.getContext('2d').drawImage(cv, 0, 0, w, h);
+    j.sign = { img: out.toDataURL('image/png'), name, at: todayISO() };
+    await save('jobs', j);
+    closeSheet(() => { render(); toast('Firma u ruajt — del te raporti i ndërhyrjes'); });
+  };
+  openSheetEl(wrap);
+  requestAnimationFrame(size);
+}
+
 /* ═══════════════ Cilësimet: forma ═══════════════ */
 function companyForm() {
   const s = S.settings;
@@ -2846,6 +3296,14 @@ function digestFor(day) {
   if (svc3.length) lines.unshift(`Servis pas 3 ditësh: ${nm(svc3)}`);
   if (svcDay.length) lines.unshift(`Servis sot: ${nm(svcDay)}`);
   if (svcLate.length) lines.push(`Servise të vonuara: ${svcLate.length}`);
+  const wAll = allWarranties();
+  const w7 = wAll.filter((x) => x.until === addDays(day, 7));
+  const w0 = wAll.filter((x) => x.until === day);
+  const wn = (a) => a.slice(0, 3).map((x) => `${x.u.name} (${cName(x.j.customerId) || '—'})`).join(', ') + (a.length > 3 ? '…' : '');
+  if (w7.length) lines.push(`Garancia skadon pas 7 ditësh: ${wn(w7)}`);
+  if (w0.length) lines.push(`Garancia skadon sot: ${wn(w0)}`);
+  const lowSt = S.parts.filter(partLow);
+  if (lowSt.length) lines.push(`Pak në stok: ${pl(lowSt.length, 'artikull', 'artikuj')} (${lowSt.slice(0, 3).map((x) => x.name).join(', ')}${lowSt.length > 3 ? '…' : ''})`);
   const lowCr = S.customers.filter(creditLow);
   if (lowCr.length) lines.push(`Kredi e ulët: ${lowCr.slice(0, 3).map((c) => `${c.name} (${money(creditBalance(c))})`).join(', ')}`);
   if (!lines.length) return null;
@@ -2938,7 +3396,7 @@ function quoteSettingsForm() {
 function backupData() {
   return {
     app: 'atlas', format: 1, version: APP_VERSION, exportedAt: new Date().toISOString(),
-    settings: [S.settings], customers: S.customers, jobs: S.jobs, payments: S.payments, quotes: S.quotes,
+    settings: [S.settings], customers: S.customers, jobs: S.jobs, payments: S.payments, quotes: S.quotes, parts: S.parts,
   };
 }
 function backupName() {
@@ -2992,7 +3450,7 @@ function restorePick() {
       'Rikthe', true);
     if (!ok) return;
     const settings = Object.assign({}, DEFAULT_SETTINGS, (data.settings && data.settings[0]) || {}, { key: 'app', lastBackup: Date.now() });
-    await DB.replaceAll({ customers: data.customers, jobs: data.jobs || [], payments: data.payments || [], quotes: data.quotes || [], settings: [settings] });
+    await DB.replaceAll({ customers: data.customers, jobs: data.jobs || [], payments: data.payments || [], quotes: data.quotes || [], parts: data.parts || [], settings: [settings] });
     await loadAll();
     render();
     toast('Të dhënat u rikthyen');
@@ -3005,7 +3463,7 @@ async function wipeAll() {
   if (!ok) return;
   const ok2 = await confirmDialog('Je i sigurt?', 'Ky është konfirmimi i fundit.', 'Fshi gjithçka', true);
   if (!ok2) return;
-  await DB.replaceAll({ customers: [], jobs: [], payments: [], quotes: [], settings: [Object.assign({}, DEFAULT_SETTINGS)] });
+  await DB.replaceAll({ customers: [], jobs: [], payments: [], quotes: [], parts: [], settings: [Object.assign({}, DEFAULT_SETTINGS)] });
   await loadAll();
   location.replace('#/home');
   render();
@@ -3027,6 +3485,14 @@ const ACTIONS = {
   'job-status': (el) => setJobStatus(+el.dataset.id, el.dataset.status),
   'new-payment': (el) => paymentForm(null, el.dataset.type === 'expense' ? { type: 'expense', status: 'paid', category: 'parts' } : el.dataset.job ? { jobId: +el.dataset.job } : el.dataset.customer ? { customerId: el.dataset.customer } : {}),
   'geo-gps': (el) => fillMyPosition(el),
+  'sub-new': (el) => subForm(+el.dataset.id, null),
+  'sub-open': (el) => subSheet(+el.dataset.id, el.dataset.sub),
+  'part-new': () => partForm(null),
+  'part-open': (el) => partSheet(+el.dataset.id),
+  'stock-import': () => stockImportForm(),
+  'stock-export': () => stockExport(),
+  'job-part-add': (el) => jobPartAdd(+el.dataset.id),
+  'job-part-open': (el) => jobPartOpen(+el.dataset.id, el.dataset.key),
   'loc-new': (el) => locationForm(+el.dataset.id, null),
   'loc-open': (el) => locationSheet(+el.dataset.id, el.dataset.loc),
   'edit-loc-settings': () => locSettingsForm(),
@@ -3162,12 +3628,20 @@ async function boot() {
     S.settings.machinesMigrated = true;
     await saveSettings();
   }
+  await runSubscriptions();
+  document.addEventListener('change', async (e) => {
+    if (!e.target.matches('[data-filetext]') || !e.target.files[0]) return;
+    const txt = await e.target.files[0].text();
+    const ta = e.target.form?.elements.list;
+    if (ta) { ta.value = (ta.value ? ta.value.trimEnd() + '\n' : '') + txt.replace(/^\ufeff/, ''); toast(`U lexuan ${txt.split(/\r?\n/).filter(Boolean).length} rreshta`); }
+  });
   render();
   if (S.settings.pinHash) lockApp();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (S.settings.pinHash && hiddenAt && Date.now() - hiddenAt > 60000) lockApp();
     autoBackup(false);
+    runSubscriptions().then((n) => { if (n) render(); });
     queueDigest();
   });
   requestPersist();

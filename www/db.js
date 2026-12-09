@@ -4,8 +4,8 @@
 
 const DB = (() => {
   const NAME = 'atlas';
-  const VERSION = 1;
-  const STORES = ['customers', 'jobs', 'payments', 'quotes', 'settings'];
+  const VERSION = 2;
+  const STORES = ['customers', 'jobs', 'payments', 'quotes', 'settings', 'parts'];
   let db = null;
 
   function open() {

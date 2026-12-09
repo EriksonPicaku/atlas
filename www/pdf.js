@@ -352,7 +352,8 @@ function buildReportPdf(j) {
   block('PUNA E KRYER', j.workDone);
 
   // ── Pjesët ──
-  const parts = String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const parts = [...(j.used || []).map((u) => `${fmtNum(u.qty).replace(/,00$/, '')} x ${u.name}`),
+    ...String(j.parts || '').split('\n').map((x) => x.trim()).filter(Boolean)];
   if (parts.length) {
     need(20);
     font('bold', 8.5); color(ACCENT); doc.text('PJESËT E PËRDORURA', L, y); y += 2; hr(y); y += 5;
@@ -372,11 +373,18 @@ function buildReportPdf(j) {
   need(30);
   y = Math.max(y + 12, 238);
   if (y > BOTTOM) y = BOTTOM;
+  if (j.sign && j.sign.img) {
+    try {
+      const props = doc.getImageProperties(j.sign.img);
+      const h = 20, w = Math.min(62, h * props.width / props.height);
+      doc.addImage(j.sign.img, 'PNG', R - 2 - w, y - h - 1, w, h);
+    } catch (e) { console.warn('firma', e); }
+  }
   doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.3);
   doc.line(L, y, L + 65, y); doc.line(R - 65, y, R, y);
   font('normal', 8.5); color(GREY);
   doc.text('Tekniku', L, y + 5);
-  doc.text('Klienti (emri, mbiemri, firma)', R, y + 5, { align: 'right' });
+  doc.text(j.sign ? `Klienti: ${j.sign.name || ''}${j.sign.at ? ' · ' + fmtDateNum(j.sign.at) : ''}` : 'Klienti (emri, mbiemri, firma)', R, y + 5, { align: 'right' });
   font('normal', 8); doc.text('Konfirmoj që punimet u kryen sipas raportit.', R, y + 10, { align: 'right' });
 
   const pages = doc.getNumberOfPages();
