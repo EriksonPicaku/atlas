@@ -408,3 +408,28 @@ button.row.pick:active { background: var(--accent-bg); }
 .sig-box canvas { width: 100%; height: 100%; display: block; touch-action: none; border-radius: var(--r); }
 .sig-line { position: absolute; left: 20px; right: 20px; bottom: 40px; border-top: 1px dashed #bdbdbd; pointer-events: none; font-size: 11px; color: #a0a0a0; padding-top: 4px; }
 .sig-acts { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+
+/* ── Fatura e blerjes, lëvizjet, magazina në ofertë ── */
+.bottomnav a { font-size: 10.5px; min-width: 0; }
+.bottomnav a span { white-space: nowrap; }
+.inv-line { background: var(--card); border: 1px solid var(--stroke); border-radius: var(--r); padding: 10px 12px; margin-bottom: 8px; }
+.inv-chk { display: flex; gap: 10px; align-items: flex-start; }
+.inv-chk input[type=checkbox] { width: 22px; height: 22px; margin-top: 6px; accent-color: var(--accent); flex: none; }
+.inv-chk textarea { flex: 1; min-height: 36px; resize: none; overflow: hidden; font: inherit; font-weight: 600; font-size: 14.5px; border: 1px solid transparent; border-radius: var(--rs); padding: 6px 8px; background: transparent; }
+.inv-chk textarea:focus { border-color: var(--accent); background: var(--bg); outline: 0; }
+.inv-grid { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 6px; }
+.inv-grid input, .inv-match select { width: 100%; min-height: 38px; padding: 6px 8px; border: 1px solid var(--stroke); border-radius: var(--rs); background: var(--bg); font: inherit; font-size: 14.5px; }
+.inv-match { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.inv-line:has(input[type=checkbox]:not(:checked)) { opacity: .5; }
+.inv-sum { text-align: center; margin: 12px 0 4px; }
+.notice.warn { background: #fff4ce; border-color: #f7d77a; }
+.moves { margin: 4px 0 10px; border: 1px solid var(--stroke); border-radius: var(--rs); overflow: hidden; }
+.moves div { display: flex; gap: 10px; padding: 7px 10px; font-size: 13px; border-bottom: 1px solid var(--stroke); }
+.moves div:last-child { border-bottom: 0; }
+.moves span:first-child { color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.moves .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moves b.pos { color: var(--ok); } .moves b.neg { color: var(--bad); }
+.cat-h { font-size: 11.5px; font-weight: 700; color: var(--text2); text-transform: uppercase; letter-spacing: .04em; padding: 10px 6px 4px; }
+.cat-list button em { display: block; font-style: normal; font-size: 12px; color: var(--ok); font-weight: 400; }
+.cat-list button em.neg { color: var(--bad); }
+.cat-list button.out { opacity: .6; }

@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -342,7 +342,7 @@ function topbar(v) {
 function bottomNav(tab) {
   const items = [
     ['home', 'Kreu', 'home'], ['customers', 'Klientë', 'people'], ['jobs', 'Punë', 'briefcase'],
-    ['payments', 'Pagesa', 'wallet'], ['quotes', 'Oferta', 'doc'],
+    ['payments', 'Pagesa', 'wallet'], ['quotes', 'Oferta', 'doc'], ['stock', 'Magazina', 'box'],
   ];
   return `<nav class="bottomnav">${items.map(([r, l, i]) =>
     `<a href="#/${r}" data-action="tab" data-to="#/${r}" class="${tab === r ? 'on' : ''}">${icon(i)}<span>${l}</span></a>`).join('')}</nav>`;
@@ -401,7 +401,7 @@ function viewHome() {
     <button data-action="new-job">${icon('briefcase')}Punë</button>
     <button data-action="new-payment">${icon('wallet')}Pagesë</button>
     <button data-action="new-quote">${icon('doc')}Ofertë</button>
-    <button data-action="go" data-to="#/stock">${icon('box')}Magazina</button>
+    <button data-action="invoice-import">${icon('upload')}Faturë</button>
   </div>`;
 
   if (overdue.length) {
@@ -1387,7 +1387,7 @@ function itemRowHtml(it = {}) {
       <div><div class="mini">Sasia</div><input name="qty" inputmode="decimal" value="${esc(it.qty != null ? String(it.qty).replace('.', ',') : '1')}"></div>
       <div><div class="mini">Njësia</div><input name="unit" list="unit-list" value="${esc(it.unit || 'copë')}"></div>
       <div><div class="mini">Çmimi (${esc(S.settings.currency)})</div><input name="price" inputmode="decimal" placeholder="0,00" value="${esc(it.price != null && it.price !== '' ? String(it.price).replace('.', ',') : '')}"></div>
-    </div><div class="line-total"></div></div>`;
+    </div><div class="line-total"></div><input type="hidden" name="partId" value="${esc(it.partId || '')}"></div>`;
 }
 
 function quoteEditor(q, preset = {}) {
@@ -1409,7 +1409,7 @@ function quoteEditor(q, preset = {}) {
       <div class="form-group-title">Artikujt</div>
       <div id="items">${(d.items.length ? d.items : [{}]).map(itemRowHtml).join('')}</div>
       <div class="btn-row" style="margin-top:0"><button type="button" class="btn" data-add-item>${icon('plus')} Shto rresht</button>
-        <button type="button" class="btn" data-cat-toggle>${icon('list')} Nga katalogu</button></div>
+        <button type="button" class="btn" data-cat-toggle>${icon('box')} Nga magazina</button></div>
       <div class="cat-picker" hidden><input type="search" data-cat-search placeholder="Kërko në katalog…" autocomplete="off"><div class="cat-list"></div></div>
       <div class="form-group-title">Totali</div>
       <div class="field-row">${fieldHtml({ name: 'discount', label: 'Zbritje (%)', type: 'number' }, d.discount)}${fieldHtml({ name: 'vat', label: 'TVSH (%)', type: 'number' }, d.vat)}</div>
@@ -1427,6 +1427,7 @@ function quoteEditor(q, preset = {}) {
     qty: num($('[name=qty]', r).value),
     unit: $('[name=unit]', r).value.trim(),
     price: num($('[name=price]', r).value),
+    ...($('[name=partId]', r)?.value ? { partId: Number($('[name=partId]', r).value) } : {}),
   }));
   const refresh = () => {
     const items = readItems();
@@ -1442,10 +1443,15 @@ function quoteEditor(q, preset = {}) {
   const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
   const drawCat = (term) => {
     term = term.toLowerCase().trim();
-    const list = (S.settings.catalog || []).filter((x) => !term || (x.name || '').toLowerCase().includes(term))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || '')).slice(0, 40);
-    $('.cat-list', wrap).innerHTML = list.length ? list.map((x) => `<button type="button" data-cat-pick="${x.id}"><span>${esc(x.name)}</span><small>${money(x.price)} / ${esc(x.unit || 'copë')}</small></button>`).join('')
-      : '<div class="empty-line">Asnjë rezultat</div>';
+    const stock = S.parts.filter((p) => match(term, p.name, p.code, p.brand))
+      .sort((a, b) => (num(b.qty) > 0) - (num(a.qty) > 0) || (a.name || '').localeCompare(b.name || '')).slice(0, 40)
+      .map((p) => ({ id: 'p:' + p.id, name: p.name, price: num(p.price) || num(p.cost), unit: p.unit, qty: num(p.qty), stock: true }));
+    const cat = (S.settings.catalog || []).filter((x) => !term || (x.name || '').toLowerCase().includes(term))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '')).slice(0, 30);
+    const btn = (x) => `<button type="button" data-cat-pick="${esc(x.id)}"${x.stock && x.qty <= 0 ? ' class="out"' : ''}><span>${esc(x.name)}${x.stock ? `<em class="${x.qty <= 0 ? 'neg' : ''}">${x.qty > 0 ? 'gjendje ' + fmtQty(x.qty) : 's\'ka gjendje'}</em>` : ''}</span><small>${money(x.price)} / ${esc(x.unit || 'copë')}</small></button>`;
+    $('.cat-list', wrap).innerHTML = (stock.length ? `<div class="cat-h">Magazina</div>${stock.map(btn).join('')}` : '')
+      + (cat.length ? `<div class="cat-h">Katalogu (shërbime, çmime)</div>${cat.map(btn).join('')}` : '')
+      || '<div class="empty-line">Asnjë rezultat</div>';
   };
   form.addEventListener('input', (e) => {
     if (e.target.matches('[data-cat-search]')) { drawCat(e.target.value); return; }
@@ -1461,24 +1467,26 @@ function quoteEditor(q, preset = {}) {
     }
     if (e.target.closest('[data-cat-toggle]')) {
       const cat = S.settings.catalog || [];
-      if (!cat.length) { toast('Katalogu është bosh — shtoji artikujt te Cilësimet → Katalogu'); return; }
+      if (!cat.length && !S.parts.length) { toast('Magazina dhe katalogu janë bosh — shto materiale te Magazina'); return; }
       const pk = $('.cat-picker', wrap);
       pk.hidden = !pk.hidden;
       if (!pk.hidden) { $('[data-cat-search]', pk).value = ''; drawCat(''); }
     }
     const pick = e.target.closest('[data-cat-pick]');
     if (pick) {
-      const it = (S.settings.catalog || []).find((x) => String(x.id) === pick.dataset.catPick);
+      const pid = pick.dataset.catPick.startsWith('p:') ? Number(pick.dataset.catPick.slice(2)) : null;
+      const sp = pid ? getPart(pid) : null;
+      const it = sp ? { name: sp.name, unit: sp.unit, price: num(sp.price) || num(sp.cost), partId: sp.id } : (S.settings.catalog || []).find((x) => String(x.id) === pick.dataset.catPick);
       if (it) {
         // Nëse rreshti i fundit është bosh, mbushet ai; përndryshe shtohet rresht i ri
         const rows = $$('.item-row', itemsEl);
         const last = rows[rows.length - 1];
         const empty = last && !$('[name=desc]', last).value.trim() && !$('[name=price]', last).value.trim();
-        const html = itemRowHtml({ desc: it.name, qty: 1, unit: it.unit || 'copë', price: it.price });
+        const html = itemRowHtml({ desc: it.name, qty: 1, unit: it.unit || 'copë', price: it.price, partId: it.partId });
         if (empty) last.outerHTML = html; else itemsEl.insertAdjacentHTML('beforeend', html);
         $$('textarea[name=desc]', itemsEl).forEach(grow);
         refresh();
-        toast(`U shtua: ${it.name}`);
+        toast(sp ? `U shtua: ${it.name} · gjendje ${fmtQty(sp.qty)}` : `U shtua: ${it.name}`);
       }
     }
     const rm = e.target.closest('[data-remove-item]');
@@ -1544,10 +1552,22 @@ async function quoteToJob(id) {
     description: (q.items || []).map((i) => `• ${i.desc} (${fmtNum(i.qty).replace(/,00$/, '')} ${i.unit})`).join('\n'),
     quoteId: q.id,
   });
+  // Materialet nga magazina: zbriten nga stoku dhe ndiqet garancia (çmimi është tashmë te oferta)
+  const short = [];
+  for (const it of (q.items || []).filter((x) => x.partId && num(x.qty) > 0)) {
+    const p = getPart(it.partId);
+    if (!p) continue;
+    if (num(p.qty) < num(it.qty)) short.push(`${p.name} (ke ${fmtQty(p.qty)}, duhen ${fmtQty(it.qty)})`);
+    job.used = jobUsed(job);
+    job.used.push({ key: uid(), partId: p.id, name: p.name, unit: p.unit || 'copë', qty: num(it.qty), price: 0, cost: num(p.cost), wMonths: num(p.warrantyMonths), added: todayISO(), fromQuote: true });
+    await stockMove(p, -num(it.qty), `Punë: ${job.title}`, 'job:' + job.id);
+  }
+  if (job.used) await save('jobs', job);
   q.jobId = job.id;
   if (q.status !== 'accepted') q.status = 'accepted';
   await save('quotes', q);
-  toast('Puna u krijua nga oferta');
+  if (short.length) toast(`Puna u krijua. Stoku nuk mjafton: ${short.join(', ')}`);
+  else toast(job.used ? `Puna u krijua · ${pl(job.used.length, 'material u mor', 'materiale u morën')} nga magazina` : 'Puna u krijua nga oferta');
   location.hash = `#/job/${job.id}`;
 }
 
@@ -2887,7 +2907,7 @@ function viewStock(q) {
     let rows = S.parts.filter((p) => (f === 'low' ? partLow(p) : true) && match(term, p.name, p.code, p.brand, p.place, p.notes));
     rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     if (!S.parts.length) return `<div class="empty">${icon('box')}<h3>Magazina është bosh</h3><p>Shto pjesët që ke gjendje. Mund t'i ngjitësh të gjitha njëherësh nga Excel ose nga një listë.</p>
-      <div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="stock-import">${icon('upload')} Importo listë</button><button class="btn" data-action="part-new">${icon('plus')} Një pjesë</button></div></div>`;
+      <div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="invoice-import">${icon('doc')} Faturë PDF</button><button class="btn" data-action="stock-import">${icon('upload')} Importo listë</button><button class="btn" data-action="part-new">${icon('plus')} Një pjesë</button></div></div>`;
     if (!rows.length) return `<div class="list"><div class="empty-line">${term ? 'Asnjë rezultat' : 'Asgjë me stok të ulët'}</div></div>`;
     return `<div class="list">${rows.slice(0, 300).map(partRow).join('')}</div>${rows.length > 300 ? `<div class="muted" style="text-align:center;margin-top:8px">+${rows.length - 300} të tjera — kërko për t'i parë</div>` : ''}`;
   };
@@ -2898,12 +2918,12 @@ function viewStock(q) {
   if (S.parts.length) {
     body += `<div class="card"><div class="money-grid"><div><span>Artikuj</span><b>${S.parts.length}</b></div>
       <div><span>Vlera e stokut</span><b>${money(value)}</b></div><div><span>Pak / mbaruar</span><b style="color:${low ? 'var(--warn)' : 'inherit'}">${low}</b></div></div></div>
-      <div class="btn-row"><button class="btn" data-action="stock-import">${icon('upload')} Importo listë</button><button class="btn" data-action="stock-export">${icon('download')} Eksporto</button>
-      <button class="btn" data-action="go" data-to="#/warranty">${icon('shield')} Garancitë</button></div>`;
+      <div class="btn-row"><button class="btn primary" data-action="invoice-import">${icon('doc')} Faturë blerjeje (PDF)</button><button class="btn" data-action="stock-import">${icon('upload')} Importo listë</button></div>
+      <div class="btn-row" style="margin-top:6px"><button class="btn" data-action="stock-export">${icon('download')} Eksporto inventarin</button><button class="btn" data-action="go" data-to="#/warranty">${icon('shield')} Garancitë</button></div>`;
     body += chips('stock', f, [['all', 'Të gjitha'], ['low', `Pak në stok${low ? ' (' + low + ')' : ''}`]]) + searchBox('Kërko pjesë, kod, markë, raft…');
   }
   body += `<div id="list">${listFn('')}</div>`;
-  return { title: 'Magazina', back: '#/home', tab: 'home', fab: 'part-new', body };
+  return { title: 'Magazina', tab: 'stock', fab: 'part-new', body };
 }
 function partForm(p) {
   openForm({
@@ -2936,7 +2956,9 @@ function partSheet(id) {
   const uses = S.jobs.filter((j) => (j.used || []).some((u) => u.partId === id)).sort((a, b) => (jobDoneDate(b) || '').localeCompare(jobDoneDate(a) || ''));
   const head = `<b>${esc(p.name)}</b><span class="amount ${partLow(p) ? 'warn' : ''}">${fmtQty(p.qty)} ${esc(p.unit || 'copë')}</span>
     <div class="muted" style="margin-top:4px">${[p.code, p.brand, p.place ? 'Rafti ' + p.place : '', num(p.price) ? 'Shitje ' + money(p.price) : '', num(p.cost) ? 'Blerje ' + money(p.cost) : ''].filter(Boolean).map(esc).join(' · ')}</div>`;
-  const body = uses.length ? `<div class="muted" style="font-size:13px;padding:4px 0 8px">Përdorur te: ${uses.slice(0, 4).map((j) => esc(j.title) + (j.customerId ? ' (' + esc(cName(j.customerId)) + ')' : '')).join(', ')}${uses.length > 4 ? '…' : ''}</div>` : '';
+  const mv = (p.moves || []).slice(-6).reverse();
+  const body = (mv.length ? `<div class="moves">${mv.map((m) => `<div><span>${esc(fmtDateNum(m.d))}</span><span class="grow">${esc(m.why || (m.q > 0 ? 'Hyrje' : 'Dalje'))}</span><b class="${m.q > 0 ? 'pos' : 'neg'}">${m.q > 0 ? '+' : ''}${fmtQty(m.q)}</b></div>`).join('')}</div>` : '')
+    + (uses.length ? `<div class="muted" style="font-size:13px;padding:4px 0 8px">Përdorur te: ${uses.slice(0, 4).map((j) => esc(j.title) + (j.customerId ? ' (' + esc(cName(j.customerId)) + ')' : '')).join(', ')}${uses.length > 4 ? '…' : ''}</div>` : '');
   actionSheet(head, body, [
     { icon: 'plus', label: 'Shto sasi (blerje / hyrje)', run: () => stockMoveForm(p, +1) },
     { icon: 'close', label: 'Hiq sasi (dëmtuar / përdorim)', run: () => stockMoveForm(p, -1) },
@@ -2945,7 +2967,8 @@ function partSheet(id) {
   ]);
 }
 function stockMoveForm(p, dir) {
-  const fields = [{ name: 'qty', label: dir > 0 ? 'Sa hyjnë' : 'Sa dalin', type: 'number', required: true }];
+  const fields = [{ name: 'qty', label: dir > 0 ? 'Sa hyjnë' : 'Sa dalin', type: 'number', required: true },
+    { name: 'why', label: 'Arsyeja', placeholder: dir > 0 ? 'p.sh. Blerje te furnitori' : 'p.sh. E dëmtuar, përdorim në punëtori' }];
   if (dir > 0) fields.push(
     { name: 'cost', label: `Çmimi i blerjes për njësi (${S.settings.currency})`, type: 'number' },
     { name: 'expense', label: 'Regjistro edhe si shpenzim', type: 'select', options: [['1', 'Po — shpenzim "Pjesë / materiale"'], ['0', 'Jo']] },
@@ -2956,9 +2979,8 @@ function stockMoveForm(p, dir) {
     fields,
     onSave: async (v) => {
       const q = num(v.qty);
-      p.qty = r2(num(p.qty) + dir * q);
       if (dir > 0 && num(v.cost)) p.cost = num(v.cost);
-      await save('parts', p);
+      await stockMove(p, dir * q, v.why || (dir > 0 ? 'Hyrje' : 'Dalje'));
       if (dir > 0 && v.expense === '1' && num(v.cost)) {
         await save('payments', { type: 'expense', amount: r2(q * num(v.cost)), description: `Blerje: ${fmtQty(q)} × ${p.name}`, category: 'parts', date: todayISO(), method: 'cash', status: 'paid', paid: [], partId: p.id });
       }
@@ -3018,11 +3040,11 @@ async function stockImportCommit(rows) {
   if (!ok) return;
   for (const { r, ex } of plan) {
     if (ex) {
-      ex.qty = r2(num(ex.qty) + r.qty);
       if (r.cost) ex.cost = r.cost; if (r.price) ex.price = r.price; if (r.min) ex.min = r.min; if (r.code && !ex.code) ex.code = r.code;
-      await save('parts', ex);
+      await stockMove(ex, r.qty, 'Import liste');
     } else {
-      const p = await save('parts', { name: r.name, code: r.code, qty: r.qty, unit: 'copë', cost: r.cost, price: r.price, min: r.min, warrantyMonths: 12 });
+      const p = await save('parts', { name: r.name, code: r.code, qty: 0, unit: 'copë', cost: r.cost, price: r.price, min: r.min, warrantyMonths: 12 });
+      await stockMove(p, r.qty, 'Gjendja fillestare');
       byName.set(normName(p.name), p); if (p.code) byCode.set(normName(p.code), p);
     }
   }
@@ -3076,7 +3098,7 @@ function viewWarranty() {
     if (active.length) body += section('Aktive', `<div class="list">${active.map(warrantyRow).join('')}</div>`);
     if (expired.length) body += section('Të skaduara', `<div class="list">${expired.map(warrantyRow).join('')}</div>`);
   }
-  return { title: 'Garancitë', back: '#/stock', tab: 'home', body };
+  return { title: 'Garancitë', back: '#/stock', tab: 'stock', body };
 }
 function usedSection(j) {
   const used = jobUsed(j);
@@ -3084,7 +3106,7 @@ function usedSection(j) {
     ${used.length ? `<div class="list">${used.map((u) => {
       const until = warrantyUntil(j, u);
       return `<div class="row" data-action="job-part-open" data-id="${j.id}" data-key="${u.key}"><div class="row-main"><div class="row-title">${fmtQty(u.qty)} × ${esc(u.name)}</div>
-        <div class="row-sub">${[num(u.price) ? money(r2(num(u.qty) * num(u.price))) : 'pa çmim', u.partId ? 'nga magazina' : 'jashtë magazinës'].join(' · ')}</div></div>
+        <div class="row-sub">${[u.fromQuote ? 'nga oferta' : num(u.price) ? money(r2(num(u.qty) * num(u.price))) : 'pa çmim', u.partId ? 'nga magazina' : 'jashtë magazinës'].join(' · ')}</div></div>
         <div class="row-end">${until ? warrantyBadge(until) : ''}</div></div>`;
     }).join('')}</div>` : '<div class="list"><div class="empty-line">Shto pjesët nga magazina — zbriten nga stoku, shtohen te çmimi dhe ndiqet garancia</div></div>'}</div>`;
 }
@@ -3116,8 +3138,9 @@ function jobPartAdd(jid) {
   pickFromList({
     title: 'Pjesë nga magazina',
     items: (t) => [{ id: '__free', title: '＋ Pjesë jashtë magazinës', sub: 'E blerë posaçërisht për këtë punë' },
-      ...S.parts.filter((p) => match(t, p.name, p.code, p.brand, p.place)).sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-        .map((p) => ({ id: String(p.id), title: p.name, sub: [p.code, num(p.price) ? money(p.price) : ''].filter(Boolean).join(' · '), end: `<span class="amount ${partLow(p) ? 'warn' : ''}">${fmtQty(p.qty)}</span>` }))],
+      ...S.parts.filter((p) => match(t, p.name, p.code, p.brand, p.place))
+        .sort((a, b) => (num(b.qty) > 0) - (num(a.qty) > 0) || (a.name || '').localeCompare(b.name || ''))
+        .map((p) => ({ id: String(p.id), title: p.name, sub: [p.code, num(p.price) ? money(p.price) : '', num(p.qty) > 0 ? '' : 's\'ka gjendje'].filter(Boolean).join(' · '), end: `<span class="amount ${num(p.qty) <= 0 ? 'neg' : partLow(p) ? 'warn' : ''}">${fmtQty(p.qty)}</span>` }))],
     onPick: (id) => jobPartForm(j, id === '__free' ? null : getPart(Number(id))),
   });
 }
@@ -3138,7 +3161,7 @@ function jobPartForm(j, p) {
       j.used = jobUsed(j);
       j.used.push({ key: uid(), partId: p ? p.id : null, name: p ? p.name : v.name, unit: p?.unit || 'copë', qty: q, price: num(v.price), cost: num(v.cost), wMonths: num(v.wMonths), added: todayISO() });
       await save('jobs', j);
-      if (p) { p.qty = r2(num(p.qty) - q); await save('parts', p); }
+      if (p) await stockMove(p, -q, `Punë: ${j.title}`, 'job:' + j.id);
       toast(p ? `${fmtQty(q)} × ${p.name} — mbeten ${fmtQty(p.qty)}` : 'Pjesa u shtua');
       return render;
     },
@@ -3155,7 +3178,7 @@ function jobPartOpen(jid, key) {
       j.used = jobUsed(j).filter((x) => x !== u);
       await save('jobs', j);
       const p = u.partId ? getPart(u.partId) : null;
-      if (p) { p.qty = r2(num(p.qty) + num(u.qty)); await save('parts', p); }
+      if (p) await stockMove(p, num(u.qty), `Kthim nga puna: ${j.title}`, 'job:' + j.id);
       render(); toast(p ? 'U kthye në magazinë' : 'U hoq');
     } },
   ]);
@@ -3209,6 +3232,226 @@ function signaturePad(jid) {
   };
   openSheetEl(wrap);
   requestAnimationFrame(size);
+}
+
+/* ═══════════════ Lëvizjet e magazinës (hyrje / dalje me historik) ═══════════════ */
+async function stockMove(p, delta, why, ref) {
+  p.qty = r2(num(p.qty) + delta);
+  p.moves = Array.isArray(p.moves) ? p.moves : [];
+  p.moves.push({ d: todayISO(), q: r2(delta), why: why || '', ref: ref || '' });
+  if (p.moves.length > 150) p.moves = p.moves.slice(-150);
+  return save('parts', p);
+}
+
+/* ═══════════════ Importi i faturës së blerjes (PDF) ═══════════════ */
+function pickInvoiceFile() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'application/pdf,.pdf';
+  inp.onchange = async () => { const f = inp.files[0]; if (f) importInvoiceBuffer(await f.arrayBuffer(), f.name); };
+  inp.click();
+}
+async function importInvoiceBuffer(buf, fileName) {
+  toast('Po lexoj faturën…');
+  let inv;
+  try { inv = await readInvoicePdf(buf); }
+  catch (e) { console.error(e); toast('PDF nuk u lexua: ' + (e?.message || e)); return; }
+  if (inv.scanned) {
+    toast('Kjo faturë është foto (skanim) — s\'ka tekst për t\'u lexuar. Shtoji rreshtat me dorë.');
+    inv = { supplier: '', number: '', date: todayISO(), total: 0, lines: [] };
+  } else if (!inv.lines.length) toast('Nuk gjeta rreshta materialesh — kontrollo dhe shtoji me dorë');
+  $$('.toast').forEach((t) => t.remove());
+  if (location.hash.split('?')[0] !== '#/stock') location.hash = '#/stock';
+  setTimeout(() => invoiceReview(inv, fileName), 80);
+}
+/* Artikujt ekzistues më të ngjashëm me rreshtin e faturës */
+function matchParts(line) {
+  const toks = (x) => new Set(normName(x).replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((t) => t.length > 1));
+  const lt = toks(line.name);
+  const out = [];
+  for (const p of S.parts) {
+    let sc = 0;
+    if (line.code && p.code && normName(line.code) === normName(p.code)) sc = 100;
+    else if (normName(line.name) === normName(p.name)) sc = 95;
+    else {
+      const pt = toks(p.name);
+      const inter = [...lt].filter((t) => pt.has(t)).length;
+      sc = Math.round(80 * inter / Math.max(1, new Set([...lt, ...pt]).size));
+      if (line.code && normName(p.name).includes(normName(line.code))) sc = Math.max(sc, 90);
+    }
+    if (sc >= 35) out.push({ p, sc });
+  }
+  return out.sort((a, b) => b.sc - a.sc).slice(0, 4);
+}
+function invoiceReview(inv, fileName) {
+  const dup = inv.number && S.payments.find((p) => p.invoiceNo && normName(p.invoiceNo) === normName(inv.number) && (!inv.supplier || normName(p.supplier || '') === normName(inv.supplier)));
+  const lineHtml = (l, i) => {
+    const ms = matchParts(l);
+    const best = ms[0] && ms[0].sc >= 60 ? ms[0].p.id : '';
+    return `<div class="inv-line" data-i="${i}">
+      <label class="inv-chk"><input type="checkbox" data-k="on" checked><textarea data-k="name" rows="1">${esc(l.name)}</textarea></label>
+      <div class="inv-grid">
+        <div><div class="mini">Sasia</div><input data-k="qty" inputmode="decimal" value="${esc(String(l.qty).replace('.', ','))}"></div>
+        <div><div class="mini">Njësia</div><input data-k="unit" value="${esc(l.unit || 'copë')}"></div>
+        <div><div class="mini">Kosto / njësi</div><input data-k="cost" inputmode="decimal" data-net="${l.price}" data-vat="${l.vat || 0}" value=""></div>
+      </div>
+      <div class="inv-match"><select data-k="part">
+        <option value="">＋ Artikull i ri në magazinë</option>
+        ${ms.map((m) => `<option value="${m.p.id}"${m.p.id === best ? ' selected' : ''}>→ ${esc(m.p.name)} (gjendje ${fmtQty(m.p.qty)})</option>`).join('')}
+      </select>${l.code ? `<span class="muted">Kodi: ${esc(l.code)}</span>` : ''}<input type="hidden" data-k="code" value="${esc(l.code || '')}"></div></div>`;
+  };
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Faturë blerjeje"><div class="sheet-head"><button class="btn ghost" type="button" data-close>Anulo</button><h2>Faturë blerjeje</h2><button class="btn primary" type="button" data-save>Shto</button></div>
+    <div class="sheet-body">
+      ${fileName ? `<div class="muted" style="margin-bottom:8px">${icon('doc')} ${esc(fileName)}</div>` : ''}
+      ${dup ? `<div class="notice warn">${icon('bell')}<div class="grow">Kjo faturë duket e importuar më ${esc(fmtDate(dup.date, true))}. Kontrollo para se ta shtosh përsëri.</div></div>` : ''}
+      <div class="field-row"><div class="field"><label>Furnitori</label><input data-h="supplier" value="${esc(inv.supplier || '')}"></div>
+        <div class="field"><label>Nr. i faturës</label><input data-h="number" value="${esc(inv.number || '')}"></div></div>
+      <div class="field-row"><div class="field"><label>Data</label><input type="date" data-h="date" value="${esc(inv.date || todayISO())}"></div>
+        <div class="field"><label>Totali i faturës (${esc(S.settings.currency)})</label><input data-h="total" inputmode="decimal" value="${inv.total ? esc(String(inv.total).replace('.', ',')) : ''}"></div></div>
+      <div class="field-row"><div class="field"><label>Kostoja e materialeve</label><select data-h="vatmode"><option value="vat">Me TVSH (sa pagova)</option><option value="net">Pa TVSH</option></select></div>
+        <div class="field"><label>Regjistro shpenzimin</label><select data-h="expense"><option value="1">Po — "Pjesë / materiale"</option><option value="0">Jo</option></select></div></div>
+      <div class="form-group-title">Materialet (${inv.lines.length}) — kontrollo dhe ndrysho nëse duhet</div>
+      <div class="inv-lines">${inv.lines.map(lineHtml).join('')}</div>
+      <button type="button" class="btn block" data-addline>${icon('plus')} Shto rresht</button>
+      <div class="inv-sum muted"></div>
+    </div></div>`;
+  const linesEl = $('.inv-lines', wrap);
+  const H = (k) => $(`[data-h="${k}"]`, wrap);
+  const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+  const applyVat = () => {
+    const withVat = H('vatmode').value === 'vat';
+    $$('[data-k="cost"]', wrap).forEach((c) => {
+      if (c.dataset.touched) return;
+      const net = num(c.dataset.net), v = num(c.dataset.vat);
+      c.value = net ? String(r2(withVat ? net * (1 + v) : net)).replace('.', ',') : '';
+    });
+    summary();
+  };
+  const readLines = () => $$('.inv-line', wrap).map((el) => ({
+    on: $('[data-k="on"]', el).checked, name: $('[data-k="name"]', el).value.trim(), qty: numIn($('[data-k="qty"]', el).value),
+    unit: $('[data-k="unit"]', el).value.trim() || 'copë', cost: numIn($('[data-k="cost"]', el).value), part: $('[data-k="part"]', el).value, code: $('[data-k="code"]', el).value,
+  }));
+  const summary = () => {
+    const ls = readLines().filter((l) => l.on && l.name);
+    const s = r2(sum(ls, (l) => l.qty * l.cost));
+    const t = numIn(H('total').value);
+    const diff = t && Math.abs(s - t) > Math.max(1, t * 0.01);
+    $('.inv-sum', wrap).innerHTML = `${pl(ls.length, 'artikull', 'artikuj')} · ${fmtQty(sum(ls, 'qty'))} njësi · vlera ${money(s)}${diff ? ` <span style="color:var(--warn)">(fatura: ${money(t)})</span>` : ''}`;
+  };
+  wrap.addEventListener('input', (e) => {
+    if (e.target.matches('[data-k="cost"]')) e.target.dataset.touched = '1';
+    if (e.target.matches('textarea')) grow(e.target);
+    summary();
+  });
+  wrap.addEventListener('change', (e) => { if (e.target.matches('[data-h="vatmode"]')) applyVat(); else summary(); });
+  wrap.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) { closeSheet(); return; }
+    if (e.target.closest('[data-addline]')) {
+      linesEl.insertAdjacentHTML('beforeend', lineHtml({ name: '', qty: 1, unit: 'copë', price: 0, vat: 0 }, linesEl.children.length));
+      $('.inv-line:last-child textarea', linesEl).focus();
+      return;
+    }
+    if (e.target.closest('[data-save]')) saveInvoice();
+  });
+  const saveInvoice = async () => {
+    const ls = readLines().filter((l) => l.on && l.name && l.qty > 0);
+    if (!ls.length) { toast('Zgjidh të paktën një material'); return; }
+    const supplier = H('supplier').value.trim(), number = H('number').value.trim(), date = H('date').value || todayISO();
+    const ref = `Faturë ${number || ''}${supplier ? ' – ' + supplier : ''}`.trim();
+    let nNew = 0, nOld = 0;
+    for (const l of ls) {
+      let p = l.part ? getPart(Number(l.part)) : null;
+      if (!p) {
+        p = await save('parts', { name: l.name, code: l.code, unit: l.unit, qty: 0, cost: l.cost, price: 0, min: 0, supplier, warrantyMonths: 12 });
+        nNew++;
+      } else nOld++;
+      if (l.cost) p.cost = l.cost;
+      if (supplier) p.supplier = supplier;
+      if (l.code && !p.code) p.code = l.code;
+      await stockMove(p, l.qty, ref, number);
+    }
+    const total = numIn(H('total').value) || r2(sum(ls, (l) => l.qty * l.cost));
+    if (H('expense').value === '1' && total > 0) {
+      await save('payments', { type: 'expense', category: 'parts', amount: total, description: ref, supplier, invoiceNo: number, date, method: 'bank', status: 'paid', paid: [],
+        lines: ls.map((l) => ({ name: l.name, qty: l.qty, unit: l.unit, cost: l.cost })) });
+    }
+    closeSheet(() => { render(); toast(`U shtuan ${pl(ls.length, 'material', 'materiale')} në magazinë${nNew ? ` (${nNew} të reja)` : ''}`); });
+  };
+  openSheetEl(wrap);
+  $$('textarea', wrap).forEach(grow);
+  applyVat();
+}
+/* PDF e ndarë nga WhatsApp / email → "Share → Atlas" */
+async function takeSharedPdf() {
+  const SH = window.Capacitor?.Plugins?.AtlasShare;
+  if (!NATIVE || !SH) return;
+  try {
+    const r = await SH.take();
+    if (!r || !r.path) return;
+    const f = await window.Capacitor.Plugins.Filesystem.readFile({ path: r.path, directory: 'CACHE' });
+    const bin = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+    importInvoiceBuffer(bin.buffer, r.name);
+  } catch (e) { console.warn('share', e); toast('PDF e ndarë nuk u lexua'); }
+}
+
+/* ═══════════════ Inventari PDF ═══════════════ */
+function buildInventoryPdf() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const s = S.settings;
+  const L = 14, R = 196, PAGE_H = 297, BOTTOM = 280;
+  const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+  const col = (c) => doc.setTextColor(c[0], c[1], c[2]);
+  const ACC = [0, 103, 192], TX = [27, 27, 27], GR = [100, 100, 100], RED = [196, 43, 28];
+  let y = 18;
+  font('bold', 14); col(TX); if (s.companyName) doc.text(s.companyName, L, y);
+  font('bold', 16); col(ACC); doc.text('INVENTARI I MAGAZINËS', R, y, { align: 'right' });
+  font('normal', 9); col(GR); doc.text('Data: ' + fmtDateNum(todayISO()), R, y + 6, { align: 'right' });
+  y += 14;
+  const C = { nr: L + 1, name: L + 9, code: 104, qty: 146, unit: 148, cost: 174, val: R - 1 };
+  const head = () => {
+    doc.setFillColor(243, 246, 250); doc.rect(L, y - 4.5, R - L, 7, 'F');
+    font('bold', 8); col(GR);
+    doc.text('Nr', C.nr, y); doc.text('Artikulli', C.name, y); doc.text('Kodi', C.code, y);
+    doc.text('Sasia', C.qty, y, { align: 'right' }); doc.text('Njës.', C.unit, y); doc.text('Kosto', C.cost, y, { align: 'right' }); doc.text('Vlera', C.val, y, { align: 'right' });
+    y += 6.5;
+  };
+  head();
+  const rows = [...S.parts].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  let total = 0;
+  rows.forEach((p, i) => {
+    font('normal', 8.5);
+    const nl = doc.splitTextToSize(p.name || '', C.code - C.name - 3);
+    const h = nl.length * 3.8 + 1.8;
+    if (y + h > BOTTOM) { doc.addPage(); y = 18; head(); }
+    const v = Math.max(0, num(p.qty)) * num(p.cost); total += v;
+    col(GR); doc.text(String(i + 1), C.nr, y);
+    col(TX); doc.text(nl, C.name, y);
+    col(GR); doc.text(doc.splitTextToSize(p.code || '', 38)[0] || '', C.code, y);
+    font('bold', 8.5); col(partLow(p) ? RED : TX); doc.text(fmtQty(p.qty), C.qty, y, { align: 'right' });
+    font('normal', 8.5); col(GR); doc.text(p.unit || 'copë', C.unit, y);
+    col(TX); doc.text(num(p.cost) ? fmtNum(p.cost) : '-', C.cost, y, { align: 'right' }); doc.text(v ? fmtNum(v) : '-', C.val, y, { align: 'right' });
+    y += h;
+    doc.setDrawColor(230, 230, 230); doc.setLineWidth(0.15); doc.line(L, y - 3, R, y - 3);
+  });
+  if (y + 16 > BOTTOM) { doc.addPage(); y = 18; }
+  y += 4;
+  font('bold', 11); col(ACC);
+  doc.text(`${rows.length} artikuj · Vlera e stokut: ${fmtNum(total)} ${s.currency}`, R, y, { align: 'right' });
+  const low = rows.filter(partLow).length;
+  if (low) { y += 6; font('normal', 9); col(RED); doc.text(`${low} artikuj me stok të ulët ose të mbaruar (me të kuqe)`, R, y, { align: 'right' }); }
+  const pages = doc.getNumberOfPages();
+  for (let pg = 1; pg <= pages; pg++) { doc.setPage(pg); font('normal', 7.5); col([150, 150, 150]); doc.text(`Inventari ${fmtDateNum(todayISO())} · Faqe ${pg}/${pages}`, R, PAGE_H - 8, { align: 'right' }); }
+  return doc.output('blob');
+}
+function stockExportSheet() {
+  if (!S.parts.length) { toast('Magazina është bosh'); return; }
+  actionSheet(`<b>Eksporto inventarin</b><div class="muted" style="margin-top:4px">${pl(S.parts.length, 'artikull', 'artikuj')}</div>`, '', [
+    { icon: 'doc', label: 'PDF për printim / dërgim', run: () => sharePdf(buildInventoryPdf(), `Inventari_${todayISO()}.pdf`, 'Inventari') },
+    { icon: 'download', label: 'Excel (CSV) — mund të ndryshohet dhe importohet përsëri', run: () => stockExport() },
+  ]);
 }
 
 /* ═══════════════ Cilësimet: forma ═══════════════ */
@@ -3490,7 +3733,8 @@ const ACTIONS = {
   'part-new': () => partForm(null),
   'part-open': (el) => partSheet(+el.dataset.id),
   'stock-import': () => stockImportForm(),
-  'stock-export': () => stockExport(),
+  'stock-export': () => stockExportSheet(),
+  'invoice-import': () => pickInvoiceFile(),
   'job-part-add': (el) => jobPartAdd(+el.dataset.id),
   'job-part-open': (el) => jobPartOpen(+el.dataset.id, el.dataset.key),
   'loc-new': (el) => locationForm(+el.dataset.id, null),
@@ -3637,6 +3881,8 @@ async function boot() {
   });
   render();
   if (S.settings.pinHash) lockApp();
+  window.addEventListener('atlasShared', () => takeSharedPdf());
+  if (NATIVE) setTimeout(takeSharedPdf, 600);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (S.settings.pinHash && hiddenAt && Date.now() - hiddenAt > 60000) lockApp();
