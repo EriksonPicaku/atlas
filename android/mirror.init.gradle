@@ -1,0 +1,18 @@
+// Maven Central ndonjëherë refuzon serverët e GitHub (429 Too Many Requests).
+// Ky skript i kalon të gjitha shkarkimet te pasqyra zyrtare e Google për Maven Central.
+def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def useMirror = { RepositoryHandler handler ->
+    handler.configureEach { repo ->
+        if (repo instanceof MavenArtifactRepository && repo.url.toString().contains('repo.maven.apache.org')) {
+            repo.url = MIRROR
+        }
+    }
+}
+beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.buildscript.repositories)
+}
+allprojects { project ->
+    useMirror(project.buildscript.repositories)
+    useMirror(project.repositories)
+}

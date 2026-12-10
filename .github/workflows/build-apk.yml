@@ -39,7 +39,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace --init-script mirror.init.gradle
 
       - name: Riemërto në atlas.apk
         run: cp android/app/build/outputs/apk/release/app-release.apk atlas.apk
