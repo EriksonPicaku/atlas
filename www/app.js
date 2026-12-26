@@ -2,7 +2,7 @@
    Aplikacion offline: të dhënat ruhen në telefon (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 /* A po punon si APK (Capacitor)? Atëherë ndarja e skedarëve bëhet me plugin-et native. */
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
@@ -244,11 +244,17 @@ async function removeRecords(list, message, afterHash) {
 function customerBalance(id) {
   return r2(sum(S.payments.filter((p) => p.customerId === id), dueOf));
 }
+/* Pagesat e një pune: të lidhura direkt, ose me ofertën nga e cila u krijua puna */
+function jobPays(id) {
+  const j = getJ(id);
+  const qid = j && j.quoteId;
+  return S.payments.filter((p) => p.jobId === id || (qid && !p.jobId && p.quoteId === qid));
+}
 function jobPaid(id) {
-  return r2(sum(S.payments.filter((p) => p.jobId === id), paidOf) + creditUsedForJob(id));
+  return r2(sum(jobPays(id), paidOf) + creditUsedForJob(id));
 }
 function jobBilled(id) {
-  return r2(sum(S.payments.filter((p) => p.jobId === id && isIncome(p)), 'amount') + creditUsedForJob(id));
+  return r2(sum(jobPays(id).filter(isIncome), 'amount') + creditUsedForJob(id));
 }
 function quoteTotals(q) {
   const sub = sum(q.items || [], (i) => num(i.qty) * num(i.price));
@@ -581,7 +587,7 @@ function viewJob(id) {
   const j = getJ(id);
   if (!j) return notFound('Puna', '#/jobs');
   const c = getC(j.customerId);
-  const pays = S.payments.filter((p) => p.jobId === id).sort(paymentSort);
+  const pays = jobPays(id).sort(paymentSort);
   const paid = jobPaid(id);
   const price = jobTotal(j);
   const quote = j.quoteId ? getQ(j.quoteId) : null;
@@ -651,6 +657,7 @@ function viewPayments(q) {
     term = (term || '').toLowerCase().trim();
     let rows = S.payments.filter((p) =>
       f === 'pending' ? dueOf(p) > 0
+        : f === 'dup' ? duplicatePayments().includes(p)
         : f === 'paid' ? isIncome(p) && paidOf(p) > 0
           : f === 'expense' ? !isIncome(p) : true);
     rows = rows.filter((p) => match(term, p.description, cName(p.customerId), p.notes, fmtNum(p.amount)));
@@ -666,7 +673,8 @@ function viewPayments(q) {
       <a class="tile" href="#/payments?f=paid"><div class="tile-label">Arkëtuar (muaji)</div><div class="tile-value" style="color:var(--ok)">${money(collected.total)}</div></a>
       <a class="tile" href="#/payments?f=expense"><div class="tile-label">Shpenzime (muaji)</div><div class="tile-value" style="color:var(--bad)">${money(sum(expenses, 'amount'))}</div></a>
     </div>`
-    + chips('payments', f, [['all', 'Të gjitha'], ['pending', 'Pa paguar'], ['paid', 'Arkëtuar'], ['expense', 'Shpenzime']])
+    + (duplicatePayments().length && f !== 'dup' ? `<a class="notice warn" href="#/payments?f=dup">${icon('bell')}<div class="grow"><b>${pl(duplicatePayments().length, 'pagesë duket', 'pagesa duken')} dyfishe</b><div class="muted">I njëjti klient, e njëjta vlerë, e njëjta punë. Kontrolloji dhe fshi tepricën.</div></div></a>` : '')
+    + chips('payments', f, [['all', 'Të gjitha'], ['pending', 'Pa paguar'], ['paid', 'Arkëtuar'], ['expense', 'Shpenzime'], ...(duplicatePayments().length ? [['dup', `Dyfishe (${duplicatePayments().length})`]] : [])])
     + (S.payments.length ? searchBox('Kërko përshkrim, klient, shumë…') : '') + `<div id="list">${listFn('')}</div>`;
   return { title: 'Pagesat', tab: 'payments', fab: 'new-payment', body };
 }
@@ -1118,7 +1126,8 @@ function jobForm(j, preset = {}) {
       const saved = await save('jobs', obj);
       if (obj.status === 'done' && (!j || j.status !== 'done') && obj.serviceOf) await completeService(obj.serviceOf, obj.doneDate);
       const bill = obj.status === 'done' && (!j || j.status !== 'done') ? await autoBillJob(saved) : null;
-      if (bill) toast(bill.credit ? `Puna u mbyll · ${money(bill.amount)} u zbritën nga kredia` : `Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
+      if (bill && bill.linked) toast(`Puna u mbyll · u lidh me pagesën ekzistuese prej ${money(bill.amount)}`);
+      else if (bill) toast(bill.credit ? `Puna u mbyll · ${money(bill.amount)} u zbritën nga kredia` : `Puna u mbyll · ${money(bill.amount)} në pritje pagese`);
       else toast(j ? 'Puna u ruajt' : 'Puna u shtua');
       return () => { if (j) render(); else location.hash = `#/job/${saved.id}`; };
     },
@@ -1141,6 +1150,13 @@ async function autoBillJob(j) {
       if (!(rest > 0)) return { credit: true, amount: r2(take), balance: creditBalance(c) };
     }
   }
+  const same = S.payments.find((p) => isIncome(p) && !p.jobId && !p.subId && !p.creditTopup && p.customerId === j.customerId
+    && Math.abs(num(p.amount) - rest) < 0.01 && (!p.quoteId || p.quoteId === j.quoteId));
+  if (same) {
+    same.jobId = j.id;
+    await save('payments', same);
+    return { linked: true, amount: rest, id: same.id };
+  }
   return save('payments', {
     type: 'income', customerId: j.customerId ?? null, jobId: j.id, quoteId: j.quoteId || undefined,
     amount: rest, description: j.title, date: todayISO(), dueDate: addDays(todayISO(), 15),
@@ -1156,7 +1172,10 @@ async function setJobStatus(id, status) {
   if (status === 'done' && j.serviceOf) await completeService(j.serviceOf, j.doneDate);
   render();
   const bill = status === 'done' ? await autoBillJob(j) : null;
-  if (bill && bill.credit) {
+  if (bill && bill.linked) {
+    render();
+    toast(`Puna u mbyll · u lidh me pagesën ekzistuese prej ${money(bill.amount)}`, 'Hap', () => openPayment(bill.id));
+  } else if (bill && bill.credit) {
     render();
     toast(`Puna u mbyll · ${money(bill.amount)} u zbritën nga kredia (mbetet ${money(bill.balance)})`);
   } else if (bill) {
@@ -1536,10 +1555,15 @@ async function setQuoteStatus(id, status) {
   else toast('Statusi: ' + QUOTE_STATUS[status].label);
 }
 
+let quoteToJobBusy = false;
 async function quoteToJob(id) {
   const q = getQ(id);
-  if (!q) return;
+  if (!q || quoteToJobBusy) return;
   if (q.jobId && getJ(q.jobId)) { location.hash = `#/job/${q.jobId}`; return; }
+  quoteToJobBusy = true;
+  try { await quoteToJobRun(q); } finally { quoteToJobBusy = false; }
+}
+async function quoteToJobRun(q) {
   const T = quoteTotals(q);
   const job = await save('jobs', {
     title: q.title || `Punë sipas ofertës ${q.number}`,
@@ -1566,6 +1590,7 @@ async function quoteToJob(id) {
   q.jobId = job.id;
   if (q.status !== 'accepted') q.status = 'accepted';
   await save('quotes', q);
+  for (const p of S.payments.filter((x) => x.quoteId === q.id && !x.jobId)) { p.jobId = job.id; await save('payments', p); }
   if (short.length) toast(`Puna u krijua. Stoku nuk mjafton: ${short.join(', ')}`);
   else toast(job.used ? `Puna u krijua · ${pl(job.used.length, 'material u mor', 'materiale u morën')} nga magazina` : 'Puna u krijua nga oferta');
   location.hash = `#/job/${job.id}`;
@@ -2226,6 +2251,59 @@ function viewServices() {
     if (later.length) body += section('Më vonë', `<div class="list">${later.map(svcRow).join('')}</div>`);
   }
   return { title: 'Servise periodike', back: '#/jobs', tab: 'jobs', fab: 'new-service', body };
+}
+
+/* Detajet e punës së kryer për një pagesë (për nxjerrjen e llogarisë) */
+function payDetails(p) {
+  const j = p.jobId ? getJ(p.jobId) : null;
+  const q = p.quoteId ? getQ(p.quoteId) : (j && j.quoteId ? getQ(j.quoteId) : null);
+  const n = (x) => fmtNum(x).replace(/,00$/, '');
+  const out = [];
+  if (q && (q.items || []).length && (!j || j.quoteId === q.id)) {
+    for (const it of q.items.filter((i) => i.desc)) out.push(`${n(num(it.qty))} ${it.unit || 'copë'} × ${it.desc} — ${money(num(it.price))}`);
+  } else if (j) {
+    if (num(j.price)) out.push(`${n(jobQty(j))} ${j.unit || 'copë'} × ${money(num(j.price))}`);
+    if (num(j.hours)) out.push(`${n(j.hours)} orë pune${jobHourRate(j) ? ' × ' + money(jobHourRate(j)) : ''}`);
+    if (num(j.km)) out.push(`${n(j.km)} km${jobKmRate(j) ? ' × ' + money(jobKmRate(j)) : ''}`);
+    for (const u of jobUsed(j)) if (!u.fromQuote) out.push(`${n(u.qty)} ${u.unit || 'copë'} × ${u.name}${num(u.price) ? ' — ' + money(num(u.price)) : ''}`);
+  }
+  if (j && j.machine && !normName(j.title).includes(normName(j.machine))) out.unshift(`Makineria: ${j.machine}`);
+  if (j && jobDoneDate(j) && j.status === 'done') out.push(`Kryer më ${fmtDateNum(jobDoneDate(j))}`);
+  return out.slice(0, 8);
+}
+
+/* ═══════════════ Pagesa të dyfishta ═══════════════ */
+/* Lidh pagesat e ofertave me punët e tyre dhe heq pagesat automatike të tepërta (të papaguara) */
+async function repairDuplicatePayments() {
+  let fixed = 0;
+  for (const q of S.quotes.filter((x) => x.jobId && getJ(x.jobId))) {
+    for (const p of S.payments.filter((x) => x.quoteId === q.id && !x.jobId)) { p.jobId = q.jobId; await save('payments', p); }
+  }
+  for (const j of S.jobs) {
+    const total = jobTotal(j);
+    if (!total) continue;
+    const autos = jobPays(j.id).filter((p) => p.auto && isIncome(p) && paidOf(p) === 0).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    for (const a of autos) {
+      const billedWithout = r2(jobBilled(j.id) - num(a.amount));
+      if (billedWithout >= total - 0.01) {
+        S.payments = S.payments.filter((x) => x !== a);
+        await DB.del('payments', a.id);
+        fixed++;
+      }
+    }
+  }
+  return fixed;
+}
+/* Pagesa që duken dyfishe: i njëjti klient, e njëjta vlerë, e njëjta punë ose i njëjti përshkrim, të dyja të hapura */
+function duplicatePayments() {
+  const open = S.payments.filter((p) => isIncome(p) && dueOf(p) > 0);
+  const seen = new Map(), dup = new Set();
+  for (const p of open) {
+    const job = p.jobId ? 'j' + p.jobId : 'd' + normName(p.description);
+    const k = `${p.customerId}|${r2(num(p.amount))}|${job}`;
+    if (seen.has(k)) { dup.add(seen.get(k)); dup.add(p); } else seen.set(k, p);
+  }
+  return [...dup];
 }
 
 /* ═══════════════ Fitimi për punë ═══════════════ */
@@ -3863,6 +3941,12 @@ async function boot() {
     for (const j of S.jobs.filter((x) => x.status === 'done')) await autoBillJob(j);
     S.settings.autoBillDone = true;
     await saveSettings();
+  }
+  if (!S.settings.payRepair1) {
+    const fixed = await repairDuplicatePayments();
+    S.settings.payRepair1 = true;
+    await saveSettings();
+    if (fixed) setTimeout(() => toast(`U rregulluan ${pl(fixed, 'pagesë e dyfishtë', 'pagesa të dyfishta')}`), 900);
   }
   if (!S.settings.machinesMigrated) {
     for (const j of S.jobs.filter((x) => x.customerId && String(x.machine || '').trim() && !x.machineId)) {

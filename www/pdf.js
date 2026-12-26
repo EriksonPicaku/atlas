@@ -226,9 +226,14 @@ function buildStatementPdf(customerId) {
     const desc = p.description || job?.title || 'Shërbim';
     font('normal', 9.5);
     const lines = doc.splitTextToSize(desc, DESC_W);
+    // Detajet: sasitë, orët, km, materialet e punës së kryer
+    font('normal', 7.8);
+    const det = payDetails(p).flatMap((d) => doc.splitTextToSize(d, DESC_W));
+    font('normal', 9.5);
     const late = p.dueDate && p.dueDate < today;
-    const h = Math.max(lines.length, late ? 2 : 1) * 4.6 + 3;
+    const h = Math.max(lines.length * 4.6 + det.length * 3.6, (late ? 2 : 1) * 4.6) + 3;
     if (y + h > BOTTOM) { doc.addPage(); y = 20; head(); }
+    if (det.length) { font('normal', 7.8); color(GREY); doc.text(det, COL.desc, y + lines.length * 4.6 - 0.8); font('normal', 9.5); }
     color(GREY); doc.text(String(i + 1), COL.nr, y);
     color(TEXT); doc.text(p.date ? fmtDateNum(p.date) : '', COL.date, y);
     doc.text(lines, COL.desc, y);
